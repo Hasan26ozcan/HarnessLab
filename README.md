@@ -1,8 +1,6 @@
 # HarnessLab
 
-**Coding agent'ları ölçülebilir, güvenli ve teşhis edilebilir kılan açık kaynak harness + eval altyapısı.**
-
-*An open-source harness and evaluation stack that makes coding agents measurable, safe, and debuggable.*
+**An open-source harness and evaluation stack that makes coding agents measurable, safe, and debuggable.**
 
 > **Status:** Week 1 / Day 1 — project scaffold. Nothing here runs an agent yet; see the [roadmap](docs/ROADMAP.md).
 
