@@ -40,4 +40,4 @@ A failed run is attributed to one of:
 - **model**: it had what it needed and still reasoned or coded wrongly
 - **runtime**: sandbox limits, timeouts, infrastructure faults
 
-The taxonomy will be refined in Week 8 using controlled fault injection.
+The taxonomy is formalized as a failure ontology and refined in Week 8 using controlled fault injection. See [ONTOLOGY.md](ONTOLOGY.md) for where the semantic layer is used and where it is not.
