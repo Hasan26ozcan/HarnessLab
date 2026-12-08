@@ -20,14 +20,10 @@ harnesslab = "harnesslab.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.setuptools.package-data]
-"harnesslab.bench" = ["tasks/**/*"]
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
 [tool.ruff]
-extend-exclude = ["src/harnesslab/bench/tasks"]
 line-length = 100
 target-version = "py310"
 src = ["src", "tests"]

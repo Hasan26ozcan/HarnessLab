@@ -2,7 +2,7 @@
 
 **An open-source harness and evaluation stack that makes coding agents measurable, safe, and debuggable.**
 
-> **Status:** Week 1 of 10. The agent loop, tools, tracing and the first benchmark task work end to end with a scripted model that replays a reference solution. Real models (API and local GPU) arrive in Week 2; see the [roadmap](docs/ROADMAP.md).
+> **Status:** Week 1 / Day 1 — project scaffold. Nothing here runs an agent yet; see the [roadmap](docs/ROADMAP.md).
 
 ## What is HarnessLab?
 
@@ -26,7 +26,7 @@ harnesslab ablate --vary system_prompt,context
 harnesslab diagnose <run-id>          # evidence-backed failure attribution
 ```
 
-Available today: `version`, `doctor`, `tasks`, and `run --task <id> [--trace <file>]` (scripted model only). `bench`, `ablate` and `diagnose` are planned.
+Only `version` and `doctor` exist today.
 
 ## Quick start
 
@@ -36,7 +36,6 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 harnesslab --help
 harnesslab doctor
-harnesslab run --task bugfix-001 --trace runs/demo.jsonl
 pytest
 ```
 
