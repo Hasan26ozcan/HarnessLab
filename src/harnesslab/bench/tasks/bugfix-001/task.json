@@ -1,0 +1,7 @@
+{
+  "id": "bugfix-001",
+  "title": "chunk() drops the last partial chunk",
+  "prompt": "The function chunk(items, size) in listutil.py should split a list into consecutive chunks of the given size; the last chunk may be shorter. It currently loses items. Fix the bug. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 12
+}
