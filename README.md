@@ -26,7 +26,9 @@ harnesslab ablate --vary system_prompt,context
 harnesslab diagnose <run-id>          # evidence-backed failure attribution
 ```
 
-Available today: `version`, `doctor`, `tasks`, and `run --task <id> [--trace <file>]` (scripted model only). `bench`, `ablate` and `diagnose` are planned.
+Available today: `version`, `doctor`, `tasks`, `validate [--task <id>]`, and `run --task <id> [--trace <file>]` (scripted model only). `bench`, `ablate` and `diagnose` are planned.
+
+Four tasks ship today (`bugfix-001`, `bugfix-002`, `bugfix-003`, `feature-001`). To add more, see [docs/TASK_AUTHORING.md](docs/TASK_AUTHORING.md).
 
 ## Quick start
 
@@ -36,6 +38,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 harnesslab --help
 harnesslab doctor
+harnesslab validate
 harnesslab run --task bugfix-001 --trace runs/demo.jsonl
 pytest
 ```

@@ -1,0 +1,8 @@
+{
+  "id": "bugfix-003",
+  "title": "Discounted cart totals are off by a few cents",
+  "prompt": "cart_total in cart.py returns totals that are a few cents off when a discount is used. The behavior is specified in the docstrings of cart.py and pricing.py; the bug may be in either file, or both. Read the docstrings carefully, fix the code to match them, and do not change the function signatures. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 14,
+  "min_tests": 10
+}

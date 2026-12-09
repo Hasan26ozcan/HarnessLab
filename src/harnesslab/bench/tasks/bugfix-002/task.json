@@ -1,0 +1,8 @@
+{
+  "id": "bugfix-002",
+  "title": "word_frequencies is case-sensitive and top_words has unstable ties",
+  "prompt": "wordfreq.py has two bugs. word_frequencies(text) should count words case-insensitively, returning lowercase keys, but it keeps the original case. top_words(text, n) should break ties between equally frequent words alphabetically, but the order of tied words is wrong. Fix both bugs without changing the documented behavior. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 12,
+  "min_tests": 10
+}

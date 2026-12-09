@@ -55,5 +55,6 @@ Model sizes and training methods are chosen after measuring the available VRAM (
 
 - [x] Day 1: repo scaffold, package layout, CLI (`version`, `doctor`), CI, architecture and roadmap docs
 - [x] Day 2: agent loop spec ([001](specs/001-agent-loop.md)), core types, tools, scripted model, JSONL trace, task loader and verifier, `bugfix-001`, `harnesslab run`
-- [ ] Push to GitHub and confirm CI is green
-- [ ] Day 3: second and third tasks, a task-authoring guide, verifier hardening
+- [x] Day 3: three more tasks (`bugfix-002`, `bugfix-003`, `feature-001`), verifier hardening (verify in a copy, original visible tests restored, exact `min_tests`), `harnesslab validate`, [task authoring guide](TASK_AUTHORING.md)
+- [ ] Push to GitHub and confirm CI is green (CI has never run yet)
+- [ ] Day 4: spec 002 for the sandbox interface and the model adapter; Docker sandbox skeleton

@@ -73,11 +73,11 @@ Every event carries `seq` and `ts`. A run must be reconstructable from its trace
 
 ## Verification
 
-A task is solved only if its **hidden tests** pass against the final workspace. The agent never sees the hidden tests; they are copied in by the verifier after the run, then the task's `test_command` runs. The agent's own claim of success is ignored.
+A task is solved only if its **hidden tests** pass against the final workspace. The agent never sees the hidden tests. Verification runs in a *copy* of the final workspace: the original visible tests replace the agent's `tests/` directory (so tests cannot be edited, deleted or added to), the hidden tests are added, then the task's `test_command` runs. If the task sets `min_tests`, running fewer tests fails the task. The agent's own claim of success is ignored.
 
-Task layout (`bench/tasks/<id>/`): `task.json` (id, title, prompt, test_command, max_steps), `workspace/` (starting files and visible tests), `hidden/` (hidden tests), `reference_trajectory.json`.
+Task layout (`bench/tasks/<id>/`): `task.json` (id, title, prompt, test_command, max_steps, min_tests, optional test_dirs), `workspace/` (starting files and visible tests), `hidden/` (hidden tests), `reference_trajectory.json`. The rules for writing tasks are in [TASK_AUTHORING.md](../TASK_AUTHORING.md).
 
-Two tests guard every task: the untouched workspace must **fail** the hidden tests (the verifier is not vacuous), and the reference trajectory must **pass** them through the real loop.
+`harnesslab validate` guards every task: the untouched workspace must **fail** the hidden tests (the verifier is not vacuous), the reference trajectory must **pass** them through the real loop with no tool errors, and `min_tests` must equal the number of tests that run.
 
 ## Reference trajectories
 

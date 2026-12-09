@@ -12,6 +12,7 @@ from pathlib import Path
 
 from harnesslab import __version__
 from harnesslab.bench.task import list_task_ids, load_task, materialize, verify
+from harnesslab.bench.validate import validate_task
 from harnesslab.core.loop import run_agent
 from harnesslab.core.models import ScriptedModel
 from harnesslab.core.tools import Workspace, default_tools
@@ -61,6 +62,25 @@ def _cmd_tasks(_: argparse.Namespace) -> int:
         task = load_task(task_id)
         print(f"{task.id}: {task.title}")
     return 0
+
+
+def _cmd_validate(args: argparse.Namespace) -> int:
+    task_ids = [args.task] if args.task else list_task_ids()
+    failed = 0
+    for task_id in task_ids:
+        try:
+            problems = validate_task(load_task(task_id))
+        except (ValueError, FileNotFoundError) as exc:
+            problems = [str(exc)]
+        if problems:
+            failed += 1
+            print(f"[FAIL] {task_id}")
+            for problem in problems:
+                print(f"       - {problem}")
+        else:
+            print(f"[ok  ] {task_id}")
+    print(f"{len(task_ids) - failed}/{len(task_ids)} tasks valid")
+    return 1 if failed else 0
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -116,6 +136,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_tasks = sub.add_parser("tasks", help="list benchmark tasks")
     p_tasks.set_defaults(func=_cmd_tasks)
+
+    p_validate = sub.add_parser("validate", help="check that benchmark tasks are well formed")
+    p_validate.add_argument("--task", help="validate only this task id")
+    p_validate.set_defaults(func=_cmd_validate)
 
     p_run = sub.add_parser("run", help="run one task and verify it with the hidden tests")
     p_run.add_argument("--task", required=True, help="task id, e.g. bugfix-001")

@@ -1,0 +1,8 @@
+{
+  "id": "feature-001",
+  "title": "Implement parse_duration",
+  "prompt": "Implement parse_duration(text) in duration.py. It is currently a stub that raises NotImplementedError. The docstring describes the exact behavior: read it carefully and follow it, including the error cases. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 12,
+  "min_tests": 13
+}

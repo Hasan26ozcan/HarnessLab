@@ -1,0 +1,39 @@
+[
+  {
+    "content": "Read the stub and its docstring.",
+    "tool_calls": [
+      {
+        "name": "read_file",
+        "arguments": {
+          "path": "duration.py"
+        }
+      }
+    ]
+  },
+  {
+    "content": "A single anchored pattern with optional d/h/m/s groups enforces order and uniqueness; an empty match is rejected explicitly.",
+    "tool_calls": [
+      {
+        "name": "write_file",
+        "arguments": {
+          "path": "duration.py",
+          "content": "\"\"\"Duration parsing.\"\"\"\n\nimport re\n\n_PATTERN = re.compile(r\"(?:([0-9]+)d)?(?:([0-9]+)h)?(?:([0-9]+)m)?(?:([0-9]+)s)?\")\n_SECONDS = (86400, 3600, 60, 1)\n\n\ndef parse_duration(text):\n    \"\"\"Convert a duration string such as ``\"1h30m\"`` into a whole number of seconds.\n\n    Supported units: ``d`` (86400 s), ``h`` (3600 s), ``m`` (60 s) and ``s`` (1 s).\n    Each amount is a non-negative integer written directly before its unit. Units must\n    appear in descending order (d, h, m, s), at most once each, and at least one unit\n    must be present. Leading and trailing whitespace is ignored. Returns an ``int``.\n\n    Raises ``ValueError`` for an empty string, a number without a unit, an unknown unit,\n    a repeated or out-of-order unit, a negative or fractional amount, or any other\n    text that is not a valid duration.\n    \"\"\"\n    text = text.strip()\n    match = _PATTERN.fullmatch(text)\n    if not text or match is None:\n        raise ValueError(f\"invalid duration: {text!r}\")\n    return sum(int(part) * unit for part, unit in zip(match.groups(), _SECONDS) if part)\n"
+        }
+      }
+    ]
+  },
+  {
+    "content": "Run the tests.",
+    "tool_calls": [
+      {
+        "name": "run_command",
+        "arguments": {
+          "command": "python -m unittest discover -s tests"
+        }
+      }
+    ]
+  },
+  {
+    "content": "parse_duration is implemented and matches the documented behavior."
+  }
+]

@@ -2,10 +2,13 @@
 
 Task layout (``bench/tasks/<id>/``):
 
-    task.json                  id, title, prompt, test_command, max_steps
+    task.json                  id, title, prompt, test_command, max_steps,
+                               optional: test_dirs, min_tests
     workspace/                 files the agent starts with (includes visible tests)
-    hidden/                    files copied in only at verification time (hidden tests)
+    hidden/                    files added only at verification time (hidden tests)
     reference_trajectory.json  a scripted solution, used as a harness regression test
+
+See docs/TASK_AUTHORING.md for the rules a task must follow.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +25,8 @@ from harnesslab.core.tools import run_shell
 
 TASKS_DIR = Path(__file__).parent / "tasks"
 _TASK_ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_UNITTEST_COUNT = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
+_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
 
 
 @dataclass(frozen=True)
@@ -31,6 +37,8 @@ class Task:
     test_command: str
     max_steps: int
     root: Path
+    test_dirs: tuple[str, ...] = ("tests",)
+    min_tests: int = 0
 
     @property
     def workspace_dir(self) -> Path:
@@ -50,12 +58,20 @@ class VerifyResult:
     passed: bool
     returncode: int
     output: str
+    tests_run: int | None = None
 
 
 def list_task_ids(tasks_dir: Path = TASKS_DIR) -> list[str]:
     if not tasks_dir.is_dir():
         return []
     return sorted(p.name for p in tasks_dir.iterdir() if (p / "task.json").is_file())
+
+
+def _safe_relative_dir(value: str) -> str:
+    path = Path(value)
+    if path.is_absolute() or ".." in path.parts or not path.parts:
+        raise ValueError(f"invalid test_dirs entry: {value!r}")
+    return value
 
 
 def load_task(task_id: str, tasks_dir: Path = TASKS_DIR) -> Task:
@@ -73,6 +89,8 @@ def load_task(task_id: str, tasks_dir: Path = TASKS_DIR) -> Task:
         test_command=raw["test_command"],
         max_steps=int(raw.get("max_steps", 20)),
         root=root,
+        test_dirs=tuple(_safe_relative_dir(d) for d in raw.get("test_dirs", ["tests"])),
+        min_tests=int(raw.get("min_tests", 0)),
     )
 
 
@@ -82,13 +100,33 @@ def materialize(task: Task, destination: Path) -> None:
 
 
 def verify(task: Task, workspace: Path, timeout_s: float = 120) -> VerifyResult:
-    """Copy the hidden tests into the workspace and run the task's test command.
+    """Decide whether the agent's final workspace solves the task.
 
-    The agent's own claim of success is ignored; only these tests decide.
+    Verification runs in a *copy* of the workspace, so the agent's files are never touched.
+    In the copy, every ``test_dirs`` directory is replaced with the task's original visible
+    tests (so the agent cannot pass by editing or deleting tests), then the hidden tests are
+    added, then ``test_command`` runs. If ``min_tests`` is set, fewer executed tests fail the
+    run. The agent's own claim of success is ignored.
     """
-    shutil.copytree(task.hidden_dir, workspace, dirs_exist_ok=True)
-    try:
-        returncode, output = run_shell(task.test_command, workspace, timeout_s)
-    except subprocess.TimeoutExpired:
-        return VerifyResult(False, -1, f"verification timed out after {timeout_s}s")
-    return VerifyResult(returncode == 0, returncode, output)
+    with tempfile.TemporaryDirectory(prefix="harnesslab-verify-") as tmp:
+        check = Path(tmp) / "workspace"
+        shutil.copytree(workspace, check, ignore=_IGNORE)
+        for test_dir in task.test_dirs:
+            shutil.rmtree(check / test_dir, ignore_errors=True)
+            original = task.workspace_dir / test_dir
+            if original.is_dir():
+                shutil.copytree(original, check / test_dir, ignore=_IGNORE)
+        shutil.copytree(task.hidden_dir, check, dirs_exist_ok=True, ignore=_IGNORE)
+
+        try:
+            returncode, output = run_shell(task.test_command, check, timeout_s)
+        except subprocess.TimeoutExpired:
+            return VerifyResult(False, -1, f"verification timed out after {timeout_s}s")
+
+    match = _UNITTEST_COUNT.search(output)
+    tests_run = int(match.group(1)) if match else None
+    passed = returncode == 0
+    if passed and task.min_tests and (tests_run is None or tests_run < task.min_tests):
+        passed = False
+        output += f"\n[harnesslab] expected at least {task.min_tests} tests, saw {tests_run}"
+    return VerifyResult(passed, returncode, output, tests_run)
