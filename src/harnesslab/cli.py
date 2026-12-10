@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import platform
 import shutil
 import sys
@@ -11,12 +12,17 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from harnesslab import __version__
-from harnesslab.bench.task import list_task_ids, load_task, materialize, verify
+from harnesslab.bench.task import SandboxFactory, list_task_ids, load_task, materialize, verify
 from harnesslab.bench.validate import validate_task
 from harnesslab.core.loop import run_agent
-from harnesslab.core.models import ScriptedModel
+from harnesslab.core.models import ModelAdapter, ScriptedModel
+from harnesslab.core.openai_compat import OpenAICompatModel
+from harnesslab.core.tenancy import DEFAULT_TENANT, validate_tenant_id
 from harnesslab.core.tools import Workspace, default_tools
 from harnesslab.observe.trace import TraceWriter
+from harnesslab.sandbox.base import SandboxError
+from harnesslab.sandbox.docker import DEFAULT_IMAGE, DockerSandbox, docker_daemon_available
+from harnesslab.sandbox.local import LocalSandbox
 
 MIN_PYTHON = (3, 10)
 
@@ -33,7 +39,11 @@ def run_doctor() -> list[tuple[str, bool, str]]:
         ("platform", True, platform.platform()),
     ]
     docker = shutil.which("docker")
-    checks.append(("docker", docker is not None, docker or "not found (needed from Week 2)"))
+    checks.append(("docker", docker is not None, docker or "not found (needed for isolated runs)"))
+    if docker:
+        reachable = docker_daemon_available()
+        detail = "daemon reachable" if reachable else "daemon not reachable (start Docker)"
+        checks.append(("docker-daemon", reachable, detail))
     git = shutil.which("git")
     checks.append(("git", git is not None, git or "not found"))
     smi = shutil.which("nvidia-smi")
@@ -83,32 +93,72 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def _sandbox_factory(args: argparse.Namespace) -> SandboxFactory:
+    if args.sandbox == "docker":
+        return lambda root: DockerSandbox(root, image=args.docker_image, tenant_id=args.tenant)
+    return LocalSandbox
+
+
+def _build_model(args: argparse.Namespace, reference: Path) -> tuple[ModelAdapter, str]:
+    if args.model == "scripted":
+        return (
+            ScriptedModel.from_file(reference),
+            "scripted (replays the reference trajectory; not a real model)",
+        )
+    api_key = os.environ.get(args.api_key_env) if args.api_key_env else None
+    model = OpenAICompatModel(
+        args.base_url, args.model_name, api_key=api_key, timeout_s=args.model_timeout
+    )
+    return model, f"{args.model_name} @ {args.base_url}"
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     try:
         task = load_task(args.task)
+        args.tenant = validate_tenant_id(args.tenant)
     except (ValueError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+
+    if args.model != "scripted":
+        if not args.model_name:
+            print("error: --model-name is required with --model openai", file=sys.stderr)
+            return 2
+        if args.sandbox != "docker" and not args.unsafe_host:
+            print(
+                "error: refusing to run model-generated commands on the host.\n"
+                "       Use --sandbox docker, or pass --unsafe-host if you accept the risk.",
+                file=sys.stderr,
+            )
+            return 2
 
     trace_path = Path(args.trace) if args.trace else None
     if trace_path is not None and trace_path.exists():
         trace_path.unlink()  # one trace file per run
 
-    with tempfile.TemporaryDirectory(prefix="harnesslab-") as tmp:
-        workspace = Workspace(Path(tmp))
-        materialize(task, workspace.root)
-        model = ScriptedModel.from_file(task.reference_trajectory)
-        result = run_agent(
-            model,
-            default_tools(workspace),
-            task.prompt,
-            max_steps=task.max_steps,
-            trace=TraceWriter(trace_path),
-        )
-        verdict = verify(task, workspace.root)
+    factory = _sandbox_factory(args)
+    try:
+        with tempfile.TemporaryDirectory(prefix="harnesslab-") as tmp:
+            workspace = Workspace(Path(tmp))
+            materialize(task, workspace.root)
+            model, model_label = _build_model(args, task.reference_trajectory)
+            result = run_agent(
+                model,
+                default_tools(workspace, sandbox=factory(workspace.root)),
+                task.prompt,
+                max_steps=task.max_steps,
+                trace=TraceWriter(trace_path),
+                tenant_id=args.tenant,
+            )
+            verdict = verify(task, workspace.root, sandbox_factory=factory)
+    except SandboxError as exc:
+        print(f"error: sandbox failed: {exc}", file=sys.stderr)
+        return 3
 
-    print(f"task:   {task.id} ({task.title})")
-    print("model:  scripted (replays the reference trajectory; not a real model)")
+    print(f"task:    {task.id} ({task.title})")
+    print(f"tenant:  {args.tenant}")
+    print(f"model:   {model_label}")
+    print(f"sandbox: {args.sandbox}" + ("" if args.sandbox == "docker" else " (NOT isolated)"))
     for step in result.steps:
         calls = ", ".join(call.name for call in step.response.tool_calls) or "(final answer)"
         print(f"step {step.index}: {calls}")
@@ -144,6 +194,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_run = sub.add_parser("run", help="run one task and verify it with the hidden tests")
     p_run.add_argument("--task", required=True, help="task id, e.g. bugfix-001")
     p_run.add_argument("--trace", help="write a JSONL trace of the run to this path")
+    p_run.add_argument(
+        "--model",
+        choices=["scripted", "openai"],
+        default="scripted",
+        help="scripted replays the reference solution; openai uses an OpenAI-compatible server",
+    )
+    p_run.add_argument("--model-name", help="model id sent to the server (with --model openai)")
+    p_run.add_argument(
+        "--base-url",
+        default="http://localhost:8000/v1",
+        help="OpenAI-compatible endpoint (default: a local vLLM server)",
+    )
+    p_run.add_argument(
+        "--api-key-env",
+        default="OPENAI_API_KEY",
+        help="environment variable holding the API key (unset is fine for local servers)",
+    )
+    p_run.add_argument("--model-timeout", type=float, default=300, help="seconds per model call")
+    p_run.add_argument(
+        "--sandbox",
+        choices=["host", "docker"],
+        default="host",
+        help="where commands run; docker isolates them, host does not",
+    )
+    p_run.add_argument("--docker-image", default=DEFAULT_IMAGE, help="image for --sandbox docker")
+    p_run.add_argument(
+        "--unsafe-host",
+        action="store_true",
+        help="allow a real model to run commands directly on this machine (dangerous)",
+    )
+    p_run.add_argument("--tenant", default=DEFAULT_TENANT, help="tenant id that owns this run")
     p_run.set_defaults(func=_cmd_run)
 
     return parser

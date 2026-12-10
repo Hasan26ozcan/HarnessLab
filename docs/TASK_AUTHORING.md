@@ -53,6 +53,8 @@ src/harnesslab/bench/tasks/<id>/
 
 ## How verification works
 
+Verification executes the agent's code, so `harnesslab run` runs it in the same sandbox as the run itself. `harnesslab validate` runs only trusted reference solutions and does so on the host.
+
 Verification runs in a copy of the agent's final workspace. Directories listed in `test_dirs` are replaced with the original visible tests, the hidden tests are added, and `test_command` runs. An agent therefore cannot pass by editing or deleting tests, and its own claim of success is ignored.
 
 ## Held-out tasks

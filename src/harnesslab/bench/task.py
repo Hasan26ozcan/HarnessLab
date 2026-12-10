@@ -16,12 +16,15 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from harnesslab.core.tools import run_shell
+from harnesslab.sandbox.base import Sandbox
+from harnesslab.sandbox.local import LocalSandbox
+
+SandboxFactory = Callable[[Path], Sandbox]
 
 TASKS_DIR = Path(__file__).parent / "tasks"
 _TASK_ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -99,8 +102,17 @@ def materialize(task: Task, destination: Path) -> None:
     shutil.copytree(task.workspace_dir, destination, dirs_exist_ok=True)
 
 
-def verify(task: Task, workspace: Path, timeout_s: float = 120) -> VerifyResult:
+def verify(
+    task: Task,
+    workspace: Path,
+    timeout_s: float = 120,
+    sandbox_factory: SandboxFactory | None = None,
+) -> VerifyResult:
     """Decide whether the agent's final workspace solves the task.
+
+    The agent's code runs during verification, so pass ``sandbox_factory`` (a function from a
+    directory to a ``Sandbox``) whenever that code came from a real model. The default runs on
+    the host and is only appropriate for trusted code such as reference solutions.
 
     Verification runs in a *copy* of the workspace, so the agent's files are never touched.
     In the copy, every ``test_dirs`` directory is replaced with the task's original visible
@@ -118,11 +130,12 @@ def verify(task: Task, workspace: Path, timeout_s: float = 120) -> VerifyResult:
                 shutil.copytree(original, check / test_dir, ignore=_IGNORE)
         shutil.copytree(task.hidden_dir, check, dirs_exist_ok=True, ignore=_IGNORE)
 
-        try:
-            returncode, output = run_shell(task.test_command, check, timeout_s)
-        except subprocess.TimeoutExpired:
-            return VerifyResult(False, -1, f"verification timed out after {timeout_s}s")
+        sandbox = (sandbox_factory or LocalSandbox)(check)
+        result = sandbox.exec(task.test_command, timeout_s)
 
+    if result.timed_out:
+        return VerifyResult(False, -1, f"verification timed out after {timeout_s}s")
+    returncode, output = result.returncode, result.output
     match = _UNITTEST_COUNT.search(output)
     tests_run = int(match.group(1)) if match else None
     passed = returncode == 0

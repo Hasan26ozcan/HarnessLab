@@ -8,7 +8,7 @@ HarnessLab uses ontology only where it earns its place. It is a tool for **query
 
 | Area | Used? | Why |
 |---|---|---|
-| Trace schema (`observe`) | Yes, Week 4 | Typed entities and relations make runs queryable instead of flat logs |
+| Trace schema (`observe`) | Yes, Week 4 | Typed entities and relations make runs queryable instead of flat logs; tenants make the queries per-tenant ([B2B.md](B2B.md)) |
 | Failure taxonomy (`lab`) | Yes, Week 8 | A hierarchy lets the diagnosis engine reason from evidence to cause |
 | Ablation result queries (`lab`) | Yes, Week 7-8 | Questions like "all retrieval runs that ended in timeout" become graph queries |
 | Agent loop, sandbox, orchestrator | No | No semantic need; adding it would only add complexity |
@@ -16,6 +16,7 @@ HarnessLab uses ontology only where it earns its place. It is a tool for **query
 
 ## Core entities (draft)
 
+- `Tenant`, `Quota`
 - `Task`, `Run`, `Step`
 - `ModelCall`, `ToolCall`, `SandboxEvent`
 - `Artifact` (file, patch, test output)
@@ -24,6 +25,7 @@ HarnessLab uses ontology only where it earns its place. It is a tool for **query
 
 ## Core relations (draft)
 
+- `Tenant owns Run`, `Tenant owns Config`, `Tenant hasQuota Quota`
 - `Run hasStep Step`, `Step precedes Step`
 - `Step invokes ToolCall`, `ToolCall produces Artifact`
 - `Failure observedIn Step`, `Failure supportedBy Evidence`
@@ -51,6 +53,7 @@ Failure
     timeout
     resource-limit
     sandbox-fault
+    inference-server-fault
 ```
 
 Example rule: a `tool-output` that was truncated, followed by a model step that ignores the missing part, implies `harness/output-truncation` as the root cause and `context/missing-information` as the effect.

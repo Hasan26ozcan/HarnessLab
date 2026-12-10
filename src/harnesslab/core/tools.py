@@ -1,21 +1,20 @@
 """Tool interface and the default workspace tools.
 
-WARNING: the default tools confine file *paths* to a workspace directory, but
-``run_command`` executes on the host. It is NOT a sandbox. Real isolation is
-introduced in Week 2 behind the same interface.
+File tools confine *paths* to the workspace directory. ``run_command`` goes through a
+``Sandbox``; by default that is the host (``LocalSandbox``, NOT isolated). Anything driven by
+a real model must pass an isolated sandbox such as ``DockerSandbox``.
 """
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from harnesslab.core.types import ToolCall, ToolResult
+from harnesslab.sandbox.base import Sandbox
+from harnesslab.sandbox.local import LocalSandbox
 
 DEFAULT_MAX_OUTPUT_CHARS = 4000
 DEFAULT_COMMAND_TIMEOUT_S = 60
@@ -30,25 +29,6 @@ def truncate(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return f"{text[:limit]}\n[truncated {len(text) - limit} chars]"
-
-
-def run_shell(command: str, cwd: Path, timeout_s: float) -> tuple[int, str]:
-    """Run a shell command on the host and return (exit code, stdout + stderr).
-
-    The current interpreter's directory is put first on PATH so ``python`` resolves to it.
-    Raises ``subprocess.TimeoutExpired`` on timeout. Not isolated; see the module warning.
-    """
-    path = os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")
-    proc = subprocess.run(
-        command,
-        shell=True,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        timeout=timeout_s,
-        env={**os.environ, "PATH": path},
-    )
-    return proc.returncode, proc.stdout + proc.stderr
 
 
 @dataclass(frozen=True)
@@ -106,9 +86,12 @@ def _str_arg(arguments: dict[str, Any], key: str) -> str:
 def default_tools(
     workspace: Workspace,
     *,
+    sandbox: Sandbox | None = None,
     max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
     command_timeout_s: int = DEFAULT_COMMAND_TIMEOUT_S,
 ) -> ToolRegistry:
+    sandbox = sandbox or LocalSandbox(workspace.root)
+
     def read_file(arguments: dict[str, Any]) -> str:
         path = workspace.resolve(_str_arg(arguments, "path"))
         try:
@@ -128,11 +111,10 @@ def default_tools(
 
     def run_command(arguments: dict[str, Any]) -> str:
         command = _str_arg(arguments, "command")
-        try:
-            returncode, output = run_shell(command, workspace.root, command_timeout_s)
-        except subprocess.TimeoutExpired:
-            raise ToolError(f"command timed out after {command_timeout_s}s") from None
-        return truncate(f"exit code: {returncode}\n{output}", max_output_chars)
+        result = sandbox.exec(command, command_timeout_s)
+        if result.timed_out:
+            raise ToolError(f"command timed out after {command_timeout_s}s")
+        return truncate(f"exit code: {result.returncode}\n{result.output}", max_output_chars)
 
     return ToolRegistry(
         [

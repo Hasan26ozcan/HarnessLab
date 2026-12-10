@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from harnesslab.core.models import ModelAdapter, ModelError
+from harnesslab.core.tenancy import DEFAULT_TENANT, validate_tenant_id
 from harnesslab.core.tools import ToolRegistry
 from harnesslab.core.types import Message, RunResult, Step, StopReason
 from harnesslab.observe.trace import TraceWriter
@@ -24,7 +25,9 @@ def run_agent(
     system_prompt: str = DEFAULT_SYSTEM_PROMPT,
     max_steps: int = 20,
     trace: TraceWriter | None = None,
+    tenant_id: str = DEFAULT_TENANT,
 ) -> RunResult:
+    tenant_id = validate_tenant_id(tenant_id)
     trace = trace or TraceWriter(None)
     messages = [Message("system", system_prompt), Message("user", prompt)]
     steps: list[Step] = []
@@ -34,6 +37,7 @@ def run_agent(
     specs = tools.specs()
     trace.emit(
         "run_start",
+        tenant_id=tenant_id,
         prompt=prompt,
         system_prompt=system_prompt,
         max_steps=max_steps,

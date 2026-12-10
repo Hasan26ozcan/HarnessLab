@@ -1,6 +1,6 @@
 # Spec 001: Agent loop
 
-Status: implemented in Week 1, Day 2. Real model adapters (API, local GPU) arrive in Week 2.
+Status: implemented in Week 1, Day 2. Sandboxing, real model adapters and tenancy are specified in [spec 002](002-sandbox-and-model-adapter.md).
 
 ## Goal
 
@@ -8,8 +8,8 @@ A minimal, deterministic, fully traceable loop that lets a model use tools to ch
 
 ## Non-goals (this spec)
 
-- Real sandboxing. The Day 2 workspace only confines file paths; commands run on the host. Isolation arrives in Week 2 and replaces the executor behind the same interface.
-- Real model providers. Day 2 ships a `ScriptedModel` that replays a reference trajectory. API and vLLM adapters implement the same `ModelAdapter` interface later.
+- Real sandboxing. This spec's tools confine file paths to the workspace and send commands through a `Sandbox`; by default that is the host (`LocalSandbox`, not isolated). Isolation is in spec 002.
+- Real model providers. This spec ships a `ScriptedModel` that replays a reference trajectory. API and local GPU adapters implement the same `ModelAdapter` interface (spec 002).
 - Parallelism, retries, checkpointing (Week 5).
 
 ## Data model
@@ -53,7 +53,7 @@ Day 2 tools:
 |---|---|
 | `read_file(path)` | Read a UTF-8 file inside the workspace |
 | `write_file(path, content)` | Create or overwrite a file inside the workspace |
-| `run_command(command)` | Run a shell command in the workspace with a timeout |
+| `run_command(command)` | Run a shell command in the workspace, through the run's `Sandbox`, with a timeout |
 
 Paths that resolve outside the workspace (absolute paths, `..`) are rejected.
 
@@ -63,7 +63,7 @@ The loop emits one JSONL event per line through `TraceWriter` (a no-op when no p
 
 | Event | Key fields |
 |---|---|
-| `run_start` | `prompt`, `system_prompt`, `max_steps`, `tools` |
+| `run_start` | `tenant_id`, `prompt`, `system_prompt`, `max_steps`, `tools` |
 | `model_call` | `step`, `content`, `tool_calls`, `input_tokens`, `output_tokens`, `duration_s` |
 | `tool_call` | `step`, `id`, `name`, `arguments` |
 | `tool_result` | `step`, `call_id`, `is_error`, `output`, `duration_s` |
