@@ -76,4 +76,7 @@ A light multi-tenant layer (tenant isolation, an HTTP API, per-tenant cost accou
 - [ ] Push to GitHub and get a green CI run, including the separate Docker job (CI has never run yet)
 - [ ] Run the Docker tests on a machine with a Docker daemon (`HARNESSLAB_DOCKER_TESTS=1 pytest tests/test_sandbox.py`)
 - [ ] Measure VRAM, choose the local model list, serve one model (vLLM or llama.cpp) and run the first task with a real model
-- [ ] Sandbox escape tests beyond the basics (fork bomb, memory exhaustion, large output, symlink escape from the workspace)
+- [x] Hardening found by probing the code: output capped while read, stdin closed, process groups killed, symlink stripping in the verifier, FIFO and huge-file safe file tools, model-triggered crashes turned into tool errors ([spec 002](specs/002-sandbox-and-model-adapter.md))
+- [x] `harnesslab doctor` reports GPU, VRAM, driver, CUDA and a rough model-size ceiling; [local models guide](LOCAL_MODELS.md)
+- [ ] Real-Docker escape tests (memory exhaustion, fork flood, runaway output, symlink and FIFO, leftover containers) are written but not yet run against a daemon
+- [ ] Workspace disk quota

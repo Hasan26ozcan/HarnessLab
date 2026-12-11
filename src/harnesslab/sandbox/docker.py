@@ -18,6 +18,7 @@ from pathlib import Path
 
 from harnesslab.core.tenancy import DEFAULT_TENANT, validate_tenant_id
 from harnesslab.sandbox.base import ExecResult, SandboxError, SandboxLimits
+from harnesslab.sandbox.process import DEFAULT_MAX_OUTPUT_BYTES, run_capped
 
 DEFAULT_IMAGE = "python:3.12-slim"
 CONTAINER_WORKDIR = "/workspace"
@@ -109,8 +110,10 @@ class DockerSandbox:
         limits: SandboxLimits | None = None,
         tenant_id: str = DEFAULT_TENANT,
         check_daemon: bool = True,
+        max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
     ) -> None:
         self.root = Path(root)
+        self.max_output_bytes = max_output_bytes
         self.image = image
         self.limits = limits or SandboxLimits()
         self.tenant_id = validate_tenant_id(tenant_id)
@@ -149,14 +152,14 @@ class DockerSandbox:
             user=self._user(),
         )
         try:
-            proc = subprocess.run(
-                args, capture_output=True, text=True, timeout=timeout_s, errors="replace"
-            )
-        except subprocess.TimeoutExpired:
-            subprocess.run(["docker", "kill", name], capture_output=True, timeout=30)
-            return ExecResult(-1, "", timed_out=True)
+            result = run_capped(args, timeout_s=timeout_s, max_bytes=self.max_output_bytes)
         except FileNotFoundError:
             raise SandboxError("docker CLI not found") from None
-        if proc.returncode == 125:  # docker itself failed (bad image, daemon down, ...)
-            raise SandboxError(f"docker run failed: {proc.stderr.strip()[:300]}")
-        return ExecResult(proc.returncode, proc.stdout + proc.stderr)
+        if result.timed_out or result.output_truncated:
+            # Killing the docker client does not stop the container; kill it by name.
+            subprocess.run(["docker", "kill", name], capture_output=True, timeout=30)
+        elif result.returncode == 125:  # docker itself failed (bad image, ...)
+            raise SandboxError(f"docker run failed: {result.output.strip()[:300]}")
+        return ExecResult(
+            result.returncode, result.output, result.timed_out, result.output_truncated
+        )

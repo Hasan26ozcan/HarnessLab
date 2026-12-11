@@ -13,7 +13,7 @@ class Sandbox(Protocol):
     isolated: bool
     def exec(self, command: str, timeout_s: float) -> ExecResult: ...
 
-ExecResult(returncode: int, output: str, timed_out: bool)
+ExecResult(returncode: int, output: str, timed_out: bool, output_truncated: bool)
 SandboxLimits(memory_mb=512, cpus=1.0, pids=256, network=False, tmpfs_mb=64)
 ```
 
@@ -46,7 +46,29 @@ A sandbox is created for one workspace directory and executes shell commands in 
 
 The command is passed to `sh -c` as a single argument and is never interpolated into another string.
 
-On timeout the container is killed by name (`docker kill`), so a command cannot outlive its timeout.
+On timeout or output overflow the container is killed by name (`docker kill`), so a command cannot outlive its limits.
+
+### Process handling (`sandbox/process.py`)
+
+Both sandboxes run commands through one helper, `run_capped`. Each rule exists because a probe against the earlier code showed the problem:
+
+- **Output is capped while it is read** (default 1,000,000 bytes), not after. The earlier code buffered everything first: a command printing 300 MB grew the harness by about 860 MB; with the cap, by about 4 MB. On overflow the process group is killed and `[output capped at N bytes; command killed]` is appended; the result has `output_truncated=True`.
+- **stdin is closed** (`/dev/null`). A command that read stdin used to hang until the timeout.
+- **The whole process group is killed** on timeout or overflow (POSIX: `start_new_session`, then `SIGKILL` to the group), so children do not outlive the command.
+
+## File tools and special files
+
+The workspace is written by model-run commands, so file tools treat its contents as hostile:
+
+- `read_file` opens with `O_NONBLOCK`, accepts regular files only, and reads at most four times the output limit in bytes. A FIFO used to hang the loop forever; a 400 MB file used to add about 381 MB to the harness; now neither does. Oversized files return a visible `[truncated: file is N bytes]` marker, invalid UTF-8 is a tool error.
+- `write_file` refuses to replace a directory or other non-regular file.
+- Path problems (NUL bytes, a file where a directory is needed, names that are too long) used to raise unhandled exceptions that ended the whole run. They are now tool errors the model can see and recover from.
+
+The verifier copies the workspace before running the hidden tests, with these rules:
+
+- Symlinks are removed from the copy. Without this, a link to a host path made inside the sandbox leaked the host file's contents into the verification run. A note about removed links is appended to the verification output.
+- FIFOs and other special files are skipped when copying (copying one used to crash `verify`).
+- The workspace has **no disk quota** yet; a command can fill the disk. See open questions.
 
 ## Verification runs agent code
 
@@ -86,7 +108,9 @@ Behavior worth knowing:
 | Area | Without Docker | With Docker (`HARNESSLAB_DOCKER_TESTS=1`) |
 |---|---|---|
 | Docker arguments | Every isolation flag, mount list, labels, no shell interpolation | |
-| Docker execution paths | Output, timeout and kill, `SandboxError` cases, daemon check, with a faked subprocess | Real container: workspace writable, root read-only, no network, other directories invisible, timeout |
+| Docker execution paths | Output, timeout and kill, `SandboxError` cases, daemon check, with a faked subprocess | Real container: workspace writable, root read-only, no network, other directories invisible, timeout, memory limit, fork flood, runaway output, symlink and FIFO made inside, no leftover containers |
+| Process helper and file tools | Output cap, stdin, timeout, process-group kill; FIFO, huge file, bad paths; symlink stripping and special files in `verify` | |
+| Hardware reporting | `nvidia-smi` parsing, VRAM sizing arithmetic, doctor output | |
 | Model adapter | Local mock server: wire conversion, usage, auth header, bad arguments, HTTP and parse errors, proxy bypass, and a full task solved through the adapter, loop, tools and verifier | |
 | Tenancy | Id validation, path derivation, traversal, trace field | |
 
@@ -99,3 +123,5 @@ The Docker column was written but could not be run in the environment where this
 - A network allowlist, for tasks that legitimately need a package index.
 - Per-command container start-up (about half a second) versus a long-lived container per run; the Rust executor (Week 6) decides this.
 - Docker Desktop on Windows: bind-mount path translation is untested.
+- A disk quota for the workspace (a command can fill the host disk today).
+- The memory, fork and output tests against real Docker are written but have not been run; until they pass, those limits are intended behaviour, not demonstrated behaviour.

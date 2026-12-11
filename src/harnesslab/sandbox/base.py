@@ -30,6 +30,7 @@ class ExecResult:
     returncode: int
     output: str
     timed_out: bool = False
+    output_truncated: bool = False  # output hit the byte cap and the command was killed
 
 
 class Sandbox(Protocol):

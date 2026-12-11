@@ -7,6 +7,8 @@ a real model must pass an isolated sandbox such as ``DockerSandbox``.
 
 from __future__ import annotations
 
+import os
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,7 +72,10 @@ class Workspace:
         self.root = Path(root).resolve()
 
     def resolve(self, relative: str) -> Path:
-        path = (self.root / relative).resolve()
+        try:
+            path = (self.root / relative).resolve()
+        except (ValueError, OSError) as exc:  # NUL byte, name too long, symlink loop, ...
+            raise ToolError(f"invalid path {relative[:80]!r}: {exc}") from None
         if not path.is_relative_to(self.root):
             raise ToolError(f"path escapes workspace: {relative}")
         return path
@@ -92,22 +97,54 @@ def default_tools(
 ) -> ToolRegistry:
     sandbox = sandbox or LocalSandbox(workspace.root)
 
+    # A UTF-8 character is at most 4 bytes, so this many bytes always cover max_output_chars.
+    max_read_bytes = max_output_chars * 4
+
     def read_file(arguments: dict[str, Any]) -> str:
-        path = workspace.resolve(_str_arg(arguments, "path"))
+        name = _str_arg(arguments, "path")
+        path = workspace.resolve(name)
         try:
-            text = path.read_text(encoding="utf-8")
+            # O_NONBLOCK: opening a FIFO that the sandboxed command created must not hang us.
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
         except FileNotFoundError:
-            raise ToolError(f"file not found: {arguments['path']}") from None
-        except (IsADirectoryError, UnicodeDecodeError) as exc:
-            raise ToolError(f"cannot read {arguments['path']}: {exc}") from None
+            raise ToolError(f"file not found: {name}") from None
+        except OSError as exc:
+            raise ToolError(f"cannot read {name}: {exc.strerror or exc}") from None
+        try:
+            info = os.fstat(fd)
+            is_regular = stat.S_ISREG(info.st_mode)
+        except OSError as exc:
+            os.close(fd)
+            raise ToolError(f"cannot read {name}: {exc.strerror or exc}") from None
+        if not is_regular:  # a directory, FIFO, socket or device
+            os.close(fd)
+            raise ToolError(f"not a regular file: {name}")
+        try:
+            with os.fdopen(fd, "rb") as handle:  # takes ownership of fd
+                data = handle.read(max_read_bytes + 1)  # never load a huge file into memory
+        except OSError as exc:
+            raise ToolError(f"cannot read {name}: {exc.strerror or exc}") from None
+        if len(data) > max_read_bytes:
+            text = data[:max_read_bytes].decode("utf-8", errors="replace")
+            return f"{text[:max_output_chars]}\n[truncated: file is {info.st_size} bytes]"
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ToolError(f"cannot read {name}: not valid UTF-8 ({exc.reason})") from None
         return truncate(text, max_output_chars)
 
     def write_file(arguments: dict[str, Any]) -> str:
-        path = workspace.resolve(_str_arg(arguments, "path"))
+        name = _str_arg(arguments, "path")
+        path = workspace.resolve(name)
         content = _str_arg(arguments, "content")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-        return f"wrote {len(content)} chars to {arguments['path']}"
+        try:
+            if path.exists() and not path.is_file():
+                raise ToolError(f"not a regular file: {name}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        except OSError as exc:  # a parent is a file, name too long, permissions, disk full, ...
+            raise ToolError(f"cannot write {name}: {exc.strerror or exc}") from None
+        return f"wrote {len(content)} chars to {name}"
 
     def run_command(arguments: dict[str, Any]) -> str:
         command = _str_arg(arguments, "command")

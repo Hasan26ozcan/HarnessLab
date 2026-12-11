@@ -19,6 +19,7 @@ from harnesslab.core.models import ModelAdapter, ScriptedModel
 from harnesslab.core.openai_compat import OpenAICompatModel
 from harnesslab.core.tenancy import DEFAULT_TENANT, validate_tenant_id
 from harnesslab.core.tools import Workspace, default_tools
+from harnesslab.hardware import query_cuda_version, query_gpus, sizing_summary
 from harnesslab.observe.trace import TraceWriter
 from harnesslab.sandbox.base import SandboxError
 from harnesslab.sandbox.docker import DEFAULT_IMAGE, DockerSandbox, docker_daemon_available
@@ -46,8 +47,18 @@ def run_doctor() -> list[tuple[str, bool, str]]:
         checks.append(("docker-daemon", reachable, detail))
     git = shutil.which("git")
     checks.append(("git", git is not None, git or "not found"))
-    smi = shutil.which("nvidia-smi")
-    checks.append(("nvidia-smi", smi is not None, smi or "not found (needed for local GPU models)"))
+    if shutil.which("nvidia-smi") is None:
+        checks.append(("gpu", False, "nvidia-smi not found (needed for local GPU models)"))
+        return checks
+    gpus = query_gpus()
+    if not gpus:
+        checks.append(("gpu", False, "nvidia-smi found but no GPU could be queried"))
+        return checks
+    cuda = query_cuda_version()
+    for index, gpu in enumerate(gpus):
+        detail = f"#{index} {gpu.name}, {gpu.memory_mb / 1024:.1f} GiB VRAM, driver {gpu.driver}"
+        checks.append(("gpu", True, detail + (f", CUDA {cuda}" if cuda else "")))
+    checks.append(("gpu-sizing", True, sizing_summary(max(g.memory_mb for g in gpus))))
     return checks
 
 

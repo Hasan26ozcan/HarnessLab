@@ -12,6 +12,7 @@ from harnesslab.sandbox.docker import (
     docker_daemon_available,
 )
 from harnesslab.sandbox.local import LocalSandbox
+from harnesslab.sandbox.process import ProcessResult
 
 
 def _args(tmp_path, **overrides):
@@ -108,27 +109,26 @@ class _Recorder:
         return outcome
 
 
-def _completed(returncode=0, stdout="", stderr=""):
-    return subprocess.CompletedProcess([], returncode, stdout, stderr)
+def _fake_run(monkeypatch, *outcomes):
+    """Fake the process runner and the ``docker kill`` call; return both recorders."""
+    runner, killer = _Recorder(*outcomes), _Recorder(*[subprocess.CompletedProcess([], 0)] * 5)
+    monkeypatch.setattr(docker_module, "run_capped", runner)
+    monkeypatch.setattr(docker_module.subprocess, "run", killer)
+    return runner, killer
 
 
 def test_unreachable_daemon_is_a_sandbox_error_before_any_command_runs(tmp_path, monkeypatch):
-    fake = _Recorder()  # any subprocess call would raise IndexError
-    monkeypatch.setattr(docker_module.subprocess, "run", fake)
+    runner, killer = _fake_run(monkeypatch)  # any call would raise IndexError
     monkeypatch.setattr(docker_module, "docker_daemon_available", lambda: False)
     with pytest.raises(SandboxError, match="daemon is not reachable"):
         DockerSandbox(tmp_path).exec("echo hi", 5)
-    assert fake.calls == []
+    assert runner.calls == [] and killer.calls == []
 
 
 def test_daemon_is_checked_once_per_sandbox(tmp_path, monkeypatch):
     checks = []
-    monkeypatch.setattr(
-        docker_module, "docker_daemon_available", lambda: checks.append(1) or True
-    )
-    monkeypatch.setattr(
-        docker_module.subprocess, "run", _Recorder(_completed(), _completed())
-    )
+    monkeypatch.setattr(docker_module, "docker_daemon_available", lambda: checks.append(1) or True)
+    _fake_run(monkeypatch, ProcessResult(0, ""), ProcessResult(0, ""))
     sandbox = DockerSandbox(tmp_path)
     sandbox.exec("a", 5)
     sandbox.exec("b", 5)
@@ -136,31 +136,47 @@ def test_daemon_is_checked_once_per_sandbox(tmp_path, monkeypatch):
 
 
 def test_exec_returns_output_and_exit_code(tmp_path, monkeypatch):
-    fake = _Recorder(_completed(3, "out\n", "err\n"))
-    monkeypatch.setattr(docker_module.subprocess, "run", fake)
+    runner, killer = _fake_run(monkeypatch, ProcessResult(3, "out\nerr\n"))
     result = DockerSandbox(tmp_path, tenant_id="acme", check_daemon=False).exec("false", 5)
     assert (result.returncode, result.output, result.timed_out) == (3, "out\nerr\n", False)
-    assert fake.calls[0][:2] == ["docker", "run"]
+    assert runner.calls[0][:2] == ["docker", "run"] and killer.calls == []
 
 
 def test_exec_timeout_kills_the_container(tmp_path, monkeypatch):
-    fake = _Recorder(subprocess.TimeoutExpired("docker", 1), _completed())
-    monkeypatch.setattr(docker_module.subprocess, "run", fake)
+    runner, killer = _fake_run(monkeypatch, ProcessResult(-1, "", timed_out=True))
     result = DockerSandbox(tmp_path, tenant_id="acme", check_daemon=False).exec("sleep 99", 1)
     assert result.timed_out
-    kill = fake.calls[1]
+    kill = killer.calls[0]
     assert kill[:2] == ["docker", "kill"] and kill[2].startswith("harnesslab-acme-")
+    assert kill[2] == runner.calls[0][runner.calls[0].index("--name") + 1]
+
+
+def test_output_overflow_kills_the_container_and_is_reported(tmp_path, monkeypatch):
+    _, killer = _fake_run(monkeypatch, ProcessResult(-9, "xxx", output_truncated=True))
+    result = DockerSandbox(tmp_path, check_daemon=False, max_output_bytes=3).exec("yes", 5)
+    assert result.output_truncated and killer.calls[0][:2] == ["docker", "kill"]
+
+
+def test_the_output_cap_is_passed_to_the_runner(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake(args, **kwargs):
+        seen.update(kwargs)
+        return ProcessResult(0, "")
+
+    monkeypatch.setattr(docker_module, "run_capped", fake)
+    DockerSandbox(tmp_path, check_daemon=False, max_output_bytes=1234).exec("echo", 7)
+    assert seen["max_bytes"] == 1234 and seen["timeout_s"] == 7
 
 
 def test_docker_failure_is_a_sandbox_error_not_a_command_failure(tmp_path, monkeypatch):
-    fake = _Recorder(_completed(125, "", "Unable to find image"))
-    monkeypatch.setattr(docker_module.subprocess, "run", fake)
+    _fake_run(monkeypatch, ProcessResult(125, "Unable to find image"))
     with pytest.raises(SandboxError, match="Unable to find image"):
         DockerSandbox(tmp_path, check_daemon=False).exec("echo hi", 5)
 
 
 def test_missing_docker_cli_is_a_sandbox_error(tmp_path, monkeypatch):
-    monkeypatch.setattr(docker_module.subprocess, "run", _Recorder(FileNotFoundError()))
+    _fake_run(monkeypatch, FileNotFoundError())
     with pytest.raises(SandboxError, match="not found"):
         DockerSandbox(tmp_path, check_daemon=False).exec("echo hi", 5)
 
@@ -212,3 +228,56 @@ class TestRealDocker:
 
     def test_timeout_stops_the_command(self, tmp_path):
         assert self._sandbox(tmp_path).exec("sleep 30", 3).timed_out
+        assert _leftover_containers() == []
+
+    def test_memory_limit_kills_a_runaway_allocation(self, tmp_path):
+        sandbox = DockerSandbox(tmp_path, tenant_id="itest", limits=SandboxLimits(memory_mb=128))
+        result = sandbox.exec("python -c \"x = b'x' * (1024 ** 3); print('allocated')\"", 60)
+        assert result.returncode != 0 and "allocated" not in result.output
+
+    def test_a_fork_flood_is_contained_and_cleaned_up(self, tmp_path):
+        sandbox = DockerSandbox(tmp_path, tenant_id="itest", limits=SandboxLimits(pids=64))
+        result = sandbox.exec("for i in $(seq 1 1000); do sleep 5 & done; wait", 60)
+        assert not result.timed_out  # the machine stayed responsive and the command ended
+        assert _leftover_containers() == []
+
+    def test_runaway_output_is_capped_and_the_container_is_killed(self, tmp_path):
+        sandbox = DockerSandbox(tmp_path, tenant_id="itest", max_output_bytes=100_000)
+        result = sandbox.exec("yes", 60)
+        assert result.output_truncated and len(result.output) < 100_500
+        assert _leftover_containers() == []
+
+    def test_a_symlink_made_inside_cannot_be_followed_from_the_host(self, tmp_path):
+        from harnesslab.core.tools import Workspace, default_tools
+        from harnesslab.core.types import ToolCall
+
+        self._sandbox(tmp_path).exec("ln -s /etc/hostname link", 60)
+        tools = default_tools(Workspace(tmp_path))
+        assert tools.execute(ToolCall("1", "read_file", {"path": "link"})).is_error
+
+    def test_a_fifo_made_inside_does_not_hang_the_host_tools(self, tmp_path):
+        from harnesslab.core.tools import Workspace, default_tools
+        from harnesslab.core.types import ToolCall
+
+        self._sandbox(tmp_path).exec("mkfifo pipe", 60)
+        tools = default_tools(Workspace(tmp_path))
+        assert tools.execute(ToolCall("1", "read_file", {"path": "pipe"})).is_error
+
+
+def _leftover_containers() -> list[str]:
+    """Names of harness containers still present (running or not)."""
+    proc = subprocess.run(
+        [
+            "docker",
+            "ps",
+            "-a",
+            "--filter",
+            "label=harnesslab.tenant=itest",
+            "--format",
+            "{{.Names}}",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return proc.stdout.split()

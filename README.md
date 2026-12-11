@@ -38,7 +38,7 @@ harnesslab serve                      # multi-tenant HTTP API
 
 | Command | What it does |
 |---|---|
-| `harnesslab version`, `doctor` | Version; check Python, Docker (and its daemon), git and the GPU |
+| `harnesslab version`, `doctor` | Version; check Python, Docker (and its daemon), git, and the GPU with a rough model-size ceiling ([local models guide](docs/LOCAL_MODELS.md)) |
 | `harnesslab tasks` | List benchmark tasks |
 | `harnesslab validate [--task <id>]` | Check that tasks are well formed (non-vacuous, reference solution passes) |
 | `harnesslab run --task <id>` | Run a task and verify it with the hidden tests |

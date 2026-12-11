@@ -14,6 +14,7 @@ See docs/TASK_AUTHORING.md for the rules a task must follow.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -29,7 +30,40 @@ SandboxFactory = Callable[[Path], Sandbox]
 TASKS_DIR = Path(__file__).parent / "tasks"
 _TASK_ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _UNITTEST_COUNT = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
-_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
+_IGNORE_PATTERNS = shutil.ignore_patterns("__pycache__", "*.pyc")
+
+
+def _ignore(directory: str, names: list[str]) -> set[str]:
+    """Skip caches and anything that is not a regular file, directory or symlink.
+
+    A sandboxed command can create FIFOs, sockets and similar files. Copying one would hang
+    or fail, so they are left out of the verification copy.
+    """
+    skipped = set(_IGNORE_PATTERNS(directory, names))
+    for name in names:
+        path = os.path.join(directory, name)
+        if not (os.path.islink(path) or os.path.isdir(path) or os.path.isfile(path)):
+            skipped.add(name)
+    return skipped
+
+
+def _strip_symlinks(root: Path) -> list[str]:
+    """Delete every symlink under ``root`` (without following any) and return their paths.
+
+    A symlink made inside a sandbox can point at any host path. Following it while copying,
+    or running agent code next to it, would expose host files to the verification run.
+    """
+    removed = []
+    for current, dirnames, filenames in os.walk(root, followlinks=False):
+        for name in dirnames + filenames:
+            path = Path(current) / name
+            if path.is_symlink():
+                try:
+                    path.unlink()
+                except (IsADirectoryError, PermissionError):  # directory symlink on Windows
+                    os.rmdir(path)
+                removed.append(str(path.relative_to(root)))
+    return removed
 
 
 @dataclass(frozen=True)
@@ -62,6 +96,7 @@ class VerifyResult:
     returncode: int
     output: str
     tests_run: int | None = None
+    symlinks_removed: tuple[str, ...] = ()
 
 
 def list_task_ids(tasks_dir: Path = TASKS_DIR) -> list[str]:
@@ -122,13 +157,14 @@ def verify(
     """
     with tempfile.TemporaryDirectory(prefix="harnesslab-verify-") as tmp:
         check = Path(tmp) / "workspace"
-        shutil.copytree(workspace, check, ignore=_IGNORE)
+        shutil.copytree(workspace, check, symlinks=True, ignore=_ignore)
+        removed = _strip_symlinks(check)
         for test_dir in task.test_dirs:
             shutil.rmtree(check / test_dir, ignore_errors=True)
             original = task.workspace_dir / test_dir
             if original.is_dir():
-                shutil.copytree(original, check / test_dir, ignore=_IGNORE)
-        shutil.copytree(task.hidden_dir, check, dirs_exist_ok=True, ignore=_IGNORE)
+                shutil.copytree(original, check / test_dir, ignore=_ignore)
+        shutil.copytree(task.hidden_dir, check, dirs_exist_ok=True, ignore=_ignore)
 
         sandbox = (sandbox_factory or LocalSandbox)(check)
         result = sandbox.exec(task.test_command, timeout_s)
@@ -142,4 +178,7 @@ def verify(
     if passed and task.min_tests and (tests_run is None or tests_run < task.min_tests):
         passed = False
         output += f"\n[harnesslab] expected at least {task.min_tests} tests, saw {tests_run}"
-    return VerifyResult(passed, returncode, output, tests_run)
+    if removed:
+        shown = ", ".join(removed[:5])
+        output += f"\n[harnesslab] removed {len(removed)} symlink(s) before verification: {shown}"
+    return VerifyResult(passed, returncode, output, tests_run, tuple(removed))
