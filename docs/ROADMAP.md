@@ -79,4 +79,5 @@ A light multi-tenant layer (tenant isolation, an HTTP API, per-tenant cost accou
 - [x] Hardening found by probing the code: output capped while read, stdin closed, process groups killed, symlink stripping in the verifier, FIFO and huge-file safe file tools, model-triggered crashes turned into tool errors ([spec 002](specs/002-sandbox-and-model-adapter.md))
 - [x] `harnesslab doctor` reports GPU, VRAM, driver, CUDA and a rough model-size ceiling; [local models guide](LOCAL_MODELS.md)
 - [ ] Real-Docker escape tests (memory exhaustion, fork flood, runaway output, symlink and FIFO, leftover containers) are written but not yet run against a daemon
+- [x] Benchmark runner and `harnesslab bench`: per-run result rows (pass, stop reason, steps, tool errors, tokens, timings), per-run traces, repeats, and a summary that reports model-error runs separately from failures
 - [ ] Workspace disk quota

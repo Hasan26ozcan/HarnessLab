@@ -3,24 +3,22 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import platform
 import shutil
 import sys
-import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
 from harnesslab import __version__
-from harnesslab.bench.task import SandboxFactory, list_task_ids, load_task, materialize, verify
+from harnesslab.bench.runner import result_to_dict, run_task, summarize
+from harnesslab.bench.task import SandboxFactory, list_task_ids, load_task
 from harnesslab.bench.validate import validate_task
-from harnesslab.core.loop import run_agent
 from harnesslab.core.models import ModelAdapter, ScriptedModel
 from harnesslab.core.openai_compat import OpenAICompatModel
 from harnesslab.core.tenancy import DEFAULT_TENANT, validate_tenant_id
-from harnesslab.core.tools import Workspace, default_tools
 from harnesslab.hardware import query_cuda_version, query_gpus, sizing_summary
-from harnesslab.observe.trace import TraceWriter
 from harnesslab.sandbox.base import SandboxError
 from harnesslab.sandbox.docker import DEFAULT_IMAGE, DockerSandbox, docker_daemon_available
 from harnesslab.sandbox.local import LocalSandbox
@@ -123,6 +121,24 @@ def _build_model(args: argparse.Namespace, reference: Path) -> tuple[ModelAdapte
     return model, f"{args.model_name} @ {args.base_url}"
 
 
+def _check_model_options(args: argparse.Namespace) -> str | None:
+    """Return an error message if the model/sandbox options are unsafe or incomplete."""
+    if args.model == "scripted":
+        return None
+    if not args.model_name:
+        return "--model-name is required with --model openai"
+    if args.sandbox != "docker" and not args.unsafe_host:
+        return (
+            "refusing to run model-generated commands on the host.\n"
+            "       Use --sandbox docker, or pass --unsafe-host if you accept the risk."
+        )
+    return None
+
+
+def _sandbox_label(args: argparse.Namespace) -> str:
+    return "docker" if args.sandbox == "docker" else "host (NOT isolated)"
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     try:
         task = load_task(args.task)
@@ -130,56 +146,152 @@ def _cmd_run(args: argparse.Namespace) -> int:
     except (ValueError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-
-    if args.model != "scripted":
-        if not args.model_name:
-            print("error: --model-name is required with --model openai", file=sys.stderr)
-            return 2
-        if args.sandbox != "docker" and not args.unsafe_host:
-            print(
-                "error: refusing to run model-generated commands on the host.\n"
-                "       Use --sandbox docker, or pass --unsafe-host if you accept the risk.",
-                file=sys.stderr,
-            )
-            return 2
+    problem = _check_model_options(args)
+    if problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 2
 
     trace_path = Path(args.trace) if args.trace else None
-    if trace_path is not None and trace_path.exists():
-        trace_path.unlink()  # one trace file per run
-
-    factory = _sandbox_factory(args)
+    model_label = _build_model(args, task.reference_trajectory)[1]
     try:
-        with tempfile.TemporaryDirectory(prefix="harnesslab-") as tmp:
-            workspace = Workspace(Path(tmp))
-            materialize(task, workspace.root)
-            model, model_label = _build_model(args, task.reference_trajectory)
-            result = run_agent(
-                model,
-                default_tools(workspace, sandbox=factory(workspace.root)),
-                task.prompt,
-                max_steps=task.max_steps,
-                trace=TraceWriter(trace_path),
-                tenant_id=args.tenant,
-            )
-            verdict = verify(task, workspace.root, sandbox_factory=factory)
+        outcome = run_task(
+            task,
+            lambda t: _build_model(args, t.reference_trajectory)[0],
+            model_label=model_label,
+            sandbox_factory=_sandbox_factory(args),
+            sandbox_label=args.sandbox,
+            tenant_id=args.tenant,
+            trace_path=trace_path,
+        )
     except SandboxError as exc:
         print(f"error: sandbox failed: {exc}", file=sys.stderr)
         return 3
 
+    run, verdict = outcome.run, outcome.verdict
     print(f"task:    {task.id} ({task.title})")
     print(f"tenant:  {args.tenant}")
     print(f"model:   {model_label}")
-    print(f"sandbox: {args.sandbox}" + ("" if args.sandbox == "docker" else " (NOT isolated)"))
-    for step in result.steps:
+    print(f"sandbox: {_sandbox_label(args)}")
+    for step in run.steps:
         calls = ", ".join(call.name for call in step.response.tool_calls) or "(final answer)"
         print(f"step {step.index}: {calls}")
-    print(f"stop:   {result.stop_reason}" + (f" ({result.error})" if result.error else ""))
+    print(f"stop:   {run.stop_reason}" + (f" ({run.error})" if run.error else ""))
     print(f"result: {'PASS' if verdict.passed else 'FAIL'} (hidden tests)")
     if not verdict.passed:
         print(verdict.output)
     if trace_path is not None:
         print(f"trace:  {trace_path}")
     return 0 if verdict.passed else 1
+
+
+def _cmd_bench(args: argparse.Namespace) -> int:
+    try:
+        args.tenant = validate_tenant_id(args.tenant)
+        task_ids = args.task or list_task_ids()
+        tasks = [load_task(task_id) for task_id in task_ids]
+    except (ValueError, FileNotFoundError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.repeats < 1:
+        print("error: --repeats must be at least 1", file=sys.stderr)
+        return 2
+    problem = _check_model_options(args)
+    if problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 2
+
+    out_path = Path(args.out) if args.out else None
+    trace_dir = Path(args.trace_dir) if args.trace_dir else None
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text("", encoding="utf-8")  # fresh file; rows are appended per run
+    if trace_dir is not None:
+        trace_dir.mkdir(parents=True, exist_ok=True)
+
+    model_label = _build_model(args, tasks[0].reference_trajectory)[1]
+    print(f"model:   {model_label}")
+    print(f"sandbox: {_sandbox_label(args)}")
+    print(f"tenant:  {args.tenant}")
+    results = []
+    try:
+        for task in tasks:
+            for repeat in range(1, args.repeats + 1):
+                trace_path = trace_dir / f"{task.id}-r{repeat}.jsonl" if trace_dir else None
+                outcome = run_task(
+                    task,
+                    lambda t: _build_model(args, t.reference_trajectory)[0],
+                    model_label=model_label,
+                    sandbox_factory=_sandbox_factory(args),
+                    sandbox_label=args.sandbox,
+                    tenant_id=args.tenant,
+                    repeat=repeat,
+                    trace_path=trace_path,
+                )
+                result = outcome.result
+                results.append(result)
+                if out_path is not None:  # written per run, so a crash keeps earlier rows
+                    with out_path.open("a", encoding="utf-8") as handle:
+                        handle.write(json.dumps(result_to_dict(result)) + "\n")
+                mark = "PASS" if result.passed else "FAIL"
+                note = f" ({result.error})" if result.error else ""
+                print(
+                    f"[{mark}] {task.id} r{repeat}: {result.steps} steps, "
+                    f"{result.input_tokens}+{result.output_tokens} tokens, "
+                    f"{result.agent_s:.1f}s, stop={result.stop_reason}{note}"
+                )
+    except SandboxError as exc:
+        print(f"error: sandbox failed after {len(results)} finished run(s): {exc}", file=sys.stderr)
+        return 3
+
+    summary = summarize(results)
+    print(f"\npassed: {summary['passed']}/{summary['runs']} ({summary['pass_rate']:.0%})")
+    print("per task: " + ", ".join(f"{t} {v}" for t, v in summary["per_task"].items()))
+    print(
+        f"mean steps: {summary['mean_steps']:.1f}, tokens: {summary['input_tokens']} in / "
+        f"{summary['output_tokens']} out, tool errors: {summary['tool_errors']}"
+    )
+    if summary["model_error_runs"]:
+        print(
+            f"warning: {summary['model_error_runs']} run(s) stopped with a model error. They say "
+            "nothing about coding ability; check the model server before trusting the pass rate."
+        )
+    if out_path is not None:
+        print(f"results: {out_path}")
+    return 0 if summary["passed"] == summary["runs"] else 1
+
+
+def _add_model_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--model",
+        choices=["scripted", "openai"],
+        default="scripted",
+        help="scripted replays the reference solution; openai uses an OpenAI-compatible server",
+    )
+    parser.add_argument("--model-name", help="model id sent to the server (with --model openai)")
+    parser.add_argument(
+        "--base-url",
+        default="http://localhost:8000/v1",
+        help="OpenAI-compatible endpoint (default: a local vLLM server)",
+    )
+    parser.add_argument(
+        "--api-key-env",
+        default="OPENAI_API_KEY",
+        help="environment variable holding the API key (unset is fine for local servers)",
+    )
+    parser.add_argument("--model-timeout", type=float, default=300, help="seconds per model call")
+    parser.add_argument(
+        "--sandbox",
+        choices=["host", "docker"],
+        default="host",
+        help="where commands run; docker isolates them, host does not",
+    )
+    parser.add_argument("--docker-image", default=DEFAULT_IMAGE, help="image for --sandbox docker")
+    parser.add_argument(
+        "--unsafe-host",
+        action="store_true",
+        help="allow a real model to run commands directly on this machine (dangerous)",
+    )
+    parser.add_argument("--tenant", default=DEFAULT_TENANT, help="tenant id that owns the run")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -205,38 +317,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_run = sub.add_parser("run", help="run one task and verify it with the hidden tests")
     p_run.add_argument("--task", required=True, help="task id, e.g. bugfix-001")
     p_run.add_argument("--trace", help="write a JSONL trace of the run to this path")
-    p_run.add_argument(
-        "--model",
-        choices=["scripted", "openai"],
-        default="scripted",
-        help="scripted replays the reference solution; openai uses an OpenAI-compatible server",
-    )
-    p_run.add_argument("--model-name", help="model id sent to the server (with --model openai)")
-    p_run.add_argument(
-        "--base-url",
-        default="http://localhost:8000/v1",
-        help="OpenAI-compatible endpoint (default: a local vLLM server)",
-    )
-    p_run.add_argument(
-        "--api-key-env",
-        default="OPENAI_API_KEY",
-        help="environment variable holding the API key (unset is fine for local servers)",
-    )
-    p_run.add_argument("--model-timeout", type=float, default=300, help="seconds per model call")
-    p_run.add_argument(
-        "--sandbox",
-        choices=["host", "docker"],
-        default="host",
-        help="where commands run; docker isolates them, host does not",
-    )
-    p_run.add_argument("--docker-image", default=DEFAULT_IMAGE, help="image for --sandbox docker")
-    p_run.add_argument(
-        "--unsafe-host",
-        action="store_true",
-        help="allow a real model to run commands directly on this machine (dangerous)",
-    )
-    p_run.add_argument("--tenant", default=DEFAULT_TENANT, help="tenant id that owns this run")
+    _add_model_options(p_run)
     p_run.set_defaults(func=_cmd_run)
+
+    p_bench = sub.add_parser("bench", help="run several tasks and summarize the results")
+    p_bench.add_argument(
+        "--task", action="append", help="task id; repeat the flag to select several (default: all)"
+    )
+    p_bench.add_argument("--repeats", type=int, default=1, help="runs per task (default: 1)")
+    p_bench.add_argument("--out", help="write one JSON line per run to this file")
+    p_bench.add_argument("--trace-dir", help="write one JSONL trace per run into this directory")
+    _add_model_options(p_bench)
+    p_bench.set_defaults(func=_cmd_bench)
 
     return parser
 

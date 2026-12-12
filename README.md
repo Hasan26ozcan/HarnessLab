@@ -2,7 +2,7 @@
 
 **An open-source harness and evaluation stack that makes coding agents measurable, safe, and debuggable.**
 
-> **Status:** Week 2 of 10. The agent loop, tools, tracing, four benchmark tasks, a hardened verifier, a Docker sandbox, an OpenAI-compatible model adapter and tenant ids are implemented and tested. Real model runs and the Docker tests on a real daemon are the next milestone; see the [roadmap](docs/ROADMAP.md).
+> **Status:** Week 2 of 10. The agent loop, tools, tracing, four benchmark tasks, a hardened verifier, a Docker sandbox, an OpenAI-compatible model adapter, a benchmark runner (`bench`) and tenant ids are implemented and tested. Real model runs and the Docker tests on a real daemon are the next milestone; see the [roadmap](docs/ROADMAP.md).
 
 ## What is HarnessLab?
 
@@ -42,10 +42,11 @@ harnesslab serve                      # multi-tenant HTTP API
 | `harnesslab tasks` | List benchmark tasks |
 | `harnesslab validate [--task <id>]` | Check that tasks are well formed (non-vacuous, reference solution passes) |
 | `harnesslab run --task <id>` | Run a task and verify it with the hidden tests |
+| `harnesslab bench` | Run several tasks (`--task` repeatable, `--repeats N`), write one JSON line per run (`--out`), one trace per run (`--trace-dir`), and print a summary (sequential for now; parallel in Week 5) |
 
-`run` options: `--model scripted|openai`, `--model-name`, `--base-url`, `--api-key-env`, `--sandbox host|docker`, `--docker-image`, `--tenant`, `--trace <file>`, `--unsafe-host`.
+`run` and `bench` options: `--model scripted|openai`, `--model-name`, `--base-url`, `--api-key-env`, `--sandbox host|docker`, `--docker-image`, `--tenant`, `--trace <file>`, `--unsafe-host`.
 
-`bench`, `ablate`, `diagnose` and `serve` are planned.
+`ablate`, `diagnose` and `serve` are planned.
 
 Four tasks ship today (`bugfix-001`, `bugfix-002`, `bugfix-003`, `feature-001`). To add more, see [docs/TASK_AUTHORING.md](docs/TASK_AUTHORING.md).
 

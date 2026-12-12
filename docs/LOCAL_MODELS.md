@@ -61,6 +61,16 @@ harnesslab run --task bugfix-001 \
 
 If the server needs a key, put it in an environment variable and name it with `--api-key-env`. Keys are never written to traces.
 
+After the first single run works, run every task a few times; repeats matter because a sampled model does not give the same answer twice:
+
+```bash
+harnesslab bench --repeats 3 \
+  --model openai --model-name <model-id> --base-url http://localhost:8000/v1 \
+  --sandbox docker --out runs/first-bench.jsonl --trace-dir runs/traces
+```
+
+The summary separates runs that ended in a model-server error from real failures. If it warns about model errors, fix the server before reading anything into the pass rate.
+
 ## 5. What to look at first
 
 - The trace (`runs/first-real-run.jsonl`): did the model call tools at all, were the arguments valid JSON, how many tokens did each step use?
