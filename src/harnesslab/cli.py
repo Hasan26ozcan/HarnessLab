@@ -19,7 +19,7 @@ from harnesslab.core.models import ModelAdapter, ScriptedModel
 from harnesslab.core.openai_compat import OpenAICompatModel
 from harnesslab.core.tenancy import DEFAULT_TENANT, validate_tenant_id
 from harnesslab.hardware import query_cuda_version, query_gpus, sizing_summary
-from harnesslab.sandbox.base import SandboxError
+from harnesslab.sandbox.base import SandboxError, SandboxLimits
 from harnesslab.sandbox.docker import DEFAULT_IMAGE, DockerSandbox, docker_daemon_available
 from harnesslab.sandbox.local import LocalSandbox
 
@@ -103,9 +103,13 @@ def _cmd_validate(args: argparse.Namespace) -> int:
 
 
 def _sandbox_factory(args: argparse.Namespace) -> SandboxFactory:
+    quota_mb = args.workspace_quota_mb
     if args.sandbox == "docker":
-        return lambda root: DockerSandbox(root, image=args.docker_image, tenant_id=args.tenant)
-    return LocalSandbox
+        limits = SandboxLimits(workspace_mb=quota_mb)
+        return lambda root: DockerSandbox(
+            root, image=args.docker_image, tenant_id=args.tenant, limits=limits
+        )
+    return lambda root: LocalSandbox(root, workspace_mb=quota_mb)
 
 
 def _build_model(args: argparse.Namespace, reference: Path) -> tuple[ModelAdapter, str]:
@@ -123,6 +127,8 @@ def _build_model(args: argparse.Namespace, reference: Path) -> tuple[ModelAdapte
 
 def _check_model_options(args: argparse.Namespace) -> str | None:
     """Return an error message if the model/sandbox options are unsafe or incomplete."""
+    if args.workspace_quota_mb < 1:
+        return "--workspace-quota-mb must be at least 1"
     if args.model == "scripted":
         return None
     if not args.model_name:
@@ -290,6 +296,12 @@ def _add_model_options(parser: argparse.ArgumentParser) -> None:
         "--unsafe-host",
         action="store_true",
         help="allow a real model to run commands directly on this machine (dangerous)",
+    )
+    parser.add_argument(
+        "--workspace-quota-mb",
+        type=int,
+        default=SandboxLimits().workspace_mb,
+        help="disk a task workspace may use; a command that grows it past this is killed",
     )
     parser.add_argument("--tenant", default=DEFAULT_TENANT, help="tenant id that owns the run")
 

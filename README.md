@@ -44,7 +44,7 @@ harnesslab serve                      # multi-tenant HTTP API
 | `harnesslab run --task <id>` | Run a task and verify it with the hidden tests |
 | `harnesslab bench` | Run several tasks (`--task` repeatable, `--repeats N`), write one JSON line per run (`--out`), one trace per run (`--trace-dir`), and print a summary (sequential for now; parallel in Week 5) |
 
-`run` and `bench` options: `--model scripted|openai`, `--model-name`, `--base-url`, `--api-key-env`, `--sandbox host|docker`, `--docker-image`, `--tenant`, `--trace <file>`, `--unsafe-host`.
+`run` and `bench` options: `--model scripted|openai`, `--model-name`, `--base-url`, `--api-key-env`, `--sandbox host|docker`, `--docker-image`, `--workspace-quota-mb`, `--tenant`, `--trace <file>`, `--unsafe-host`.
 
 `ablate`, `diagnose` and `serve` are planned.
 

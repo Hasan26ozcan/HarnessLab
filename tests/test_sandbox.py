@@ -263,6 +263,20 @@ class TestRealDocker:
         tools = default_tools(Workspace(tmp_path))
         assert tools.execute(ToolCall("1", "read_file", {"path": "pipe"})).is_error
 
+    def test_a_fast_writer_is_stopped_by_the_disk_quota(self, tmp_path):
+        sandbox = DockerSandbox(tmp_path, tenant_id="itest", limits=SandboxLimits(workspace_mb=10))
+        result = sandbox.exec(
+            "i=0; while [ $i -lt 40 ]; do head -c 1048576 /dev/zero > f$i; i=$((i+1)); done", 60
+        )
+        assert result.quota_exceeded or result.returncode != 0
+        assert _leftover_containers() == []
+
+    def test_a_single_file_larger_than_the_quota_is_refused_by_the_kernel(self, tmp_path):
+        sandbox = DockerSandbox(tmp_path, tenant_id="itest", limits=SandboxLimits(workspace_mb=1))
+        result = sandbox.exec("head -c 5242880 /dev/zero > big; echo rc=$?; ls -l big", 60)
+        big = tmp_path / "big"
+        assert not big.exists() or big.stat().st_size <= 1024 * 1024, result.output
+
 
 def _leftover_containers() -> list[str]:
     """Names of harness containers still present (running or not)."""

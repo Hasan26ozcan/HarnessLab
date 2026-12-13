@@ -80,4 +80,5 @@ A light multi-tenant layer (tenant isolation, an HTTP API, per-tenant cost accou
 - [x] `harnesslab doctor` reports GPU, VRAM, driver, CUDA and a rough model-size ceiling; [local models guide](LOCAL_MODELS.md)
 - [ ] Real-Docker escape tests (memory exhaustion, fork flood, runaway output, symlink and FIFO, leftover containers) are written but not yet run against a daemon
 - [x] Benchmark runner and `harnesslab bench`: per-run result rows (pass, stop reason, steps, tool errors, tokens, timings), per-run traces, repeats, and a summary that reports model-error runs separately from failures
-- [ ] Workspace disk quota
+- [x] Workspace disk quota: polled monitor in both sandboxes, `--workspace-quota-mb`, per-file `--ulimit fsize` in Docker. A monitor, not a hard limit (overshoot measured in [spec 002](specs/002-sandbox-and-model-adapter.md)); a hard limit is an open question
+- [x] Test coverage measured with `coverage.py` (line and branch): 100% of the package locally, CI fails below 95%. Coverage shows which code ran, not that it is right; the real-Docker paths still have not run

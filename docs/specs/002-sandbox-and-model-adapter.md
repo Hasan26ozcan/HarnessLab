@@ -13,8 +13,8 @@ class Sandbox(Protocol):
     isolated: bool
     def exec(self, command: str, timeout_s: float) -> ExecResult: ...
 
-ExecResult(returncode: int, output: str, timed_out: bool, output_truncated: bool)
-SandboxLimits(memory_mb=512, cpus=1.0, pids=256, network=False, tmpfs_mb=64)
+ExecResult(returncode: int, output: str, timed_out: bool, output_truncated: bool, quota_exceeded: bool)
+SandboxLimits(memory_mb=512, cpus=1.0, pids=256, network=False, tmpfs_mb=64, workspace_mb=512)
 ```
 
 A sandbox is created for one workspace directory and executes shell commands in it. `isolated` states whether the host is protected from the commands.
@@ -56,6 +56,14 @@ Both sandboxes run commands through one helper, `run_capped`. Each rule exists b
 - **stdin is closed** (`/dev/null`). A command that read stdin used to hang until the timeout.
 - **The whole process group is killed** on timeout or overflow (POSIX: `start_new_session`, then `SIGKILL` to the group), so children do not outlive the command.
 
+### Workspace disk quota
+
+A command can fill the host disk through the bind-mounted workspace, so `run_capped` polls the workspace's disk use (`sandbox/diskusage.py`: allocated blocks, so sparse files do not count and many tiny files do; symlinks are never followed) while the command runs and kills it when the workspace is **over the quota and has grown since the command started**. The "has grown" condition keeps cleanup possible: `rm` works in a workspace that is already over quota, while anything that grows it is stopped. A command that finishes between two polls is still reported (`quota_exceeded`, no "command killed" note).
+
+This is a monitor, not a hard limit. A command can write until the next poll before it is stopped. Measured on the development machine (a 20 MB quota, `dd` writing 3 GB as fast as the disk allows): about 250 MB were written at a 50 ms poll interval, about 530 MB at 100 ms, and over 700 MB at 250 ms. The interval is 50 ms. The figures depend on disk speed and are not a guarantee; a hard limit needs a size-limited filesystem (see open questions).
+
+In Docker the container also gets `--ulimit fsize=<quota>`, which makes the kernel refuse any single file larger than the quota. Many smaller files are still caught only by the poller. The `fsize` flag and the Docker-side behaviour have **not** been run against a real daemon; the opt-in tests in `tests/test_sandbox.py` cover them.
+
 ## File tools and special files
 
 The workspace is written by model-run commands, so file tools treat its contents as hostile:
@@ -68,7 +76,6 @@ The verifier copies the workspace before running the hidden tests, with these ru
 
 - Symlinks are removed from the copy. Without this, a link to a host path made inside the sandbox leaked the host file's contents into the verification run. A note about removed links is appended to the verification output.
 - FIFOs and other special files are skipped when copying (copying one used to crash `verify`).
-- The workspace has **no disk quota** yet; a command can fill the disk. See open questions.
 
 ## Verification runs agent code
 
@@ -110,6 +117,7 @@ Behavior worth knowing:
 | Docker arguments | Every isolation flag, mount list, labels, no shell interpolation | |
 | Docker execution paths | Output, timeout and kill, `SandboxError` cases, daemon check, with a faked subprocess | Real container: workspace writable, root read-only, no network, other directories invisible, timeout, memory limit, fork flood, runaway output, symlink and FIFO made inside, no leftover containers |
 | Process helper and file tools | Output cap, stdin, timeout, process-group kill; FIFO, huge file, bad paths; symlink stripping and special files in `verify` | |
+| Disk quota | Measuring (nested, sparse, symlinks, unreadable entries), kill on growth, cleanup allowed when already over, late detection, per-file limit flag, CLI flag | Real container: a fast writer is stopped and no container is left behind; a single oversized file is refused |
 | Hardware reporting | `nvidia-smi` parsing, VRAM sizing arithmetic, doctor output | |
 | Model adapter | Local mock server: wire conversion, usage, auth header, bad arguments, HTTP and parse errors, proxy bypass, and a full task solved through the adapter, loop, tools and verifier | |
 | Tenancy | Id validation, path derivation, traversal, trace field | |
@@ -123,5 +131,5 @@ The Docker column was written but could not be run in the environment where this
 - A network allowlist, for tasks that legitimately need a package index.
 - Per-command container start-up (about half a second) versus a long-lived container per run; the Rust executor (Week 6) decides this.
 - Docker Desktop on Windows: bind-mount path translation is untested.
-- A disk quota for the workspace (a command can fill the host disk today).
+- A hard disk limit: a size-limited filesystem (tmpfs, an XFS project quota or a loopback image) for the workspace instead of polling. Needs privileges the harness does not assume.
 - The memory, fork and output tests against real Docker are written but have not been run; until they pass, those limits are intended behaviour, not demonstrated behaviour.

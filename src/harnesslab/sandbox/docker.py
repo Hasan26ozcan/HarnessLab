@@ -22,6 +22,7 @@ from harnesslab.sandbox.process import DEFAULT_MAX_OUTPUT_BYTES, run_capped
 
 DEFAULT_IMAGE = "python:3.12-slim"
 CONTAINER_WORKDIR = "/workspace"
+MB = 1024 * 1024
 
 
 def docker_daemon_available() -> bool:
@@ -75,6 +76,9 @@ def build_run_args(
         "--read-only",
         "--tmpfs",
         f"/tmp:rw,size={limits.tmpfs_mb}m",
+        # No single file may exceed the whole quota; the poller in run_capped bounds the total.
+        "--ulimit",
+        f"fsize={limits.workspace_mb * MB}:{limits.workspace_mb * MB}",
     ]
     if not limits.network:
         args += ["--network", "none"]
@@ -152,14 +156,24 @@ class DockerSandbox:
             user=self._user(),
         )
         try:
-            result = run_capped(args, timeout_s=timeout_s, max_bytes=self.max_output_bytes)
+            result = run_capped(
+                args,
+                timeout_s=timeout_s,
+                max_bytes=self.max_output_bytes,
+                watch_dir=self.root,
+                max_disk_bytes=self.limits.workspace_mb * MB,
+            )
         except FileNotFoundError:
             raise SandboxError("docker CLI not found") from None
-        if result.timed_out or result.output_truncated:
+        if result.timed_out or result.output_truncated or result.quota_exceeded:
             # Killing the docker client does not stop the container; kill it by name.
             subprocess.run(["docker", "kill", name], capture_output=True, timeout=30)
         elif result.returncode == 125:  # docker itself failed (bad image, ...)
             raise SandboxError(f"docker run failed: {result.output.strip()[:300]}")
         return ExecResult(
-            result.returncode, result.output, result.timed_out, result.output_truncated
+            result.returncode,
+            result.output,
+            result.timed_out,
+            result.output_truncated,
+            result.quota_exceeded,
         )

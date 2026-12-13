@@ -23,6 +23,7 @@ class SandboxLimits:
     pids: int = 256
     network: bool = False
     tmpfs_mb: int = 64
+    workspace_mb: int = 512  # disk the workspace may use (see sandbox/process.py)
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class ExecResult:
     output: str
     timed_out: bool = False
     output_truncated: bool = False  # output hit the byte cap and the command was killed
+    quota_exceeded: bool = False  # the workspace grew past its disk quota
 
 
 class Sandbox(Protocol):

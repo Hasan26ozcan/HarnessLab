@@ -22,8 +22,10 @@ jobs:
         run: ruff check .
       - name: Validate tasks
         run: harnesslab validate
-      - name: Test
-        run: pytest -q
+      - name: Test with coverage
+        run: |
+          coverage run -m pytest -q
+          coverage report -m
 
   # Runs the sandbox tests against a real Docker daemon. These tests could not be run in the
   # environment where they were written, so this job is the first real evidence that the

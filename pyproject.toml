@@ -12,7 +12,7 @@ requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["pytest>=8", "ruff>=0.5", "coverage>=7"]
 
 [project.scripts]
 harnesslab = "harnesslab.cli:main"
@@ -25,6 +25,13 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source_pkgs = ["harnesslab"]
+
+[tool.coverage.report]
+fail_under = 95
 
 [tool.ruff]
 extend-exclude = ["src/harnesslab/bench/tasks"]
