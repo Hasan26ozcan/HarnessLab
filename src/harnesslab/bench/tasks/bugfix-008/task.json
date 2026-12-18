@@ -1,0 +1,11 @@
+{
+  "id": "bugfix-008",
+  "title": "is_balanced accepts brackets in the wrong order",
+  "prompt": "is_balanced(text) in brackets.py returns True for some inputs that are not balanced. Fix it so that it follows its docstring. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 12,
+  "min_tests": 9,
+  "category": "bugfix",
+  "difficulty": 1,
+  "split": "dev"
+}

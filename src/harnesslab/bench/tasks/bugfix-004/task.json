@@ -1,0 +1,11 @@
+{
+  "id": "bugfix-004",
+  "title": "Results leak between calls",
+  "prompt": "inventory.py has a bug: the result of one call leaks into later calls. add_item and tag_item should behave as their docstrings say. Fix the bug. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 12,
+  "min_tests": 8,
+  "category": "bugfix",
+  "difficulty": 1,
+  "split": "dev"
+}

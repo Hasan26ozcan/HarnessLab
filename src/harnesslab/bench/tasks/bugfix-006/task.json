@@ -1,0 +1,11 @@
+{
+  "id": "bugfix-006",
+  "title": "Settings from one call show up in the next",
+  "prompt": "load_settings() in loader.py returns different results after another call used overrides, and the shared DEFAULTS seem to change. The behavior is specified in the docstrings of loader.py and config.py. Find the cause and fix it without changing function signatures. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 16,
+  "min_tests": 11,
+  "category": "multi-file",
+  "difficulty": 3,
+  "split": "dev"
+}

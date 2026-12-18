@@ -32,6 +32,9 @@ class TaskResult:
     """One row of a results file. Plain data, written as one JSON line."""
 
     task_id: str
+    category: str
+    difficulty: int
+    split: str
     repeat: int
     tenant_id: str
     model: str
@@ -90,6 +93,9 @@ def run_task(
 
     result = TaskResult(
         task_id=task.id,
+        category=task.category,
+        difficulty=task.difficulty,
+        split=task.split,
         repeat=repeat,
         tenant_id=tenant_id,
         model=model_label,
@@ -125,8 +131,18 @@ def summarize(results: Iterable[TaskResult]) -> dict[str, Any]:
     passed = sum(r.passed for r in rows)
     stops = Counter(r.stop_reason for r in rows)
     per_task: dict[str, list[bool]] = {}
+    per_category: dict[str, list[bool]] = {}
+    per_difficulty: dict[str, list[bool]] = {}
+    per_split: dict[str, list[bool]] = {}
     for r in rows:
         per_task.setdefault(r.task_id, []).append(r.passed)
+        per_category.setdefault(r.category, []).append(r.passed)
+        per_difficulty.setdefault(str(r.difficulty), []).append(r.passed)
+        per_split.setdefault(r.split, []).append(r.passed)
+
+    def ratios(groups: dict[str, list[bool]]) -> dict[str, str]:
+        return {key: f"{sum(v)}/{len(v)}" for key, v in sorted(groups.items())}
+
     return {
         "runs": total,
         "passed": passed,
@@ -138,5 +154,8 @@ def summarize(results: Iterable[TaskResult]) -> dict[str, Any]:
         "output_tokens": sum(r.output_tokens for r in rows),
         "tool_errors": sum(r.tool_errors for r in rows),
         "agent_s": round(sum(r.agent_s for r in rows), 3),
-        "per_task": {task: f"{sum(v)}/{len(v)}" for task, v in sorted(per_task.items())},
+        "per_task": ratios(per_task),
+        "per_category": ratios(per_category),
+        "per_difficulty": ratios(per_difficulty),
+        "per_split": ratios(per_split),
     }

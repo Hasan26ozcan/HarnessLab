@@ -1,0 +1,11 @@
+{
+  "id": "refactor-001",
+  "title": "Rename calc_total to order_total and keep a deprecated alias",
+  "prompt": "The function calc_total in billing.py has a misleading name. Rename it to order_total and update every caller in the project to use the new name. Keep calc_total working for old code as a deprecated alias: it must return the same results and emit a DeprecationWarning when called. Behavior must not otherwise change, and the function signatures must stay the same apart from the new name. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 16,
+  "min_tests": 8,
+  "category": "refactor",
+  "difficulty": 2,
+  "split": "heldout"
+}

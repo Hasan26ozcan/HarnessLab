@@ -1,0 +1,11 @@
+{
+  "id": "feature-003",
+  "title": "Implement an arithmetic expression evaluator",
+  "prompt": "Implement evaluate(expression) in calc.py. It is currently a stub that raises NotImplementedError. The docstring describes the exact behavior: read it carefully and follow it, including the error cases. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 16,
+  "min_tests": 17,
+  "category": "feature",
+  "difficulty": 3,
+  "split": "heldout"
+}

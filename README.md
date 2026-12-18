@@ -2,7 +2,7 @@
 
 **An open-source harness and evaluation stack that makes coding agents measurable, safe, and debuggable.**
 
-> **Status:** Week 2 of 10. The agent loop, tools, tracing, four benchmark tasks, a hardened verifier, a Docker sandbox, an OpenAI-compatible model adapter, a benchmark runner (`bench`) and tenant ids are implemented and tested. Real model runs and the Docker tests on a real daemon are the next milestone; see the [roadmap](docs/ROADMAP.md).
+> **Status:** Week 2 of 10. The agent loop, tools, tracing, twelve benchmark tasks with decoy validation, a hardened verifier, a Docker sandbox, an OpenAI-compatible model adapter, a benchmark runner (`bench`) and tenant ids are implemented and tested. Real model runs and the Docker tests on a real daemon are the next milestone; see the [roadmap](docs/ROADMAP.md).
 
 ## What is HarnessLab?
 
@@ -39,10 +39,10 @@ harnesslab serve                      # multi-tenant HTTP API
 | Command | What it does |
 |---|---|
 | `harnesslab version`, `doctor` | Version; check Python, Docker (and its daemon), git, and the GPU with a rough model-size ceiling ([local models guide](docs/LOCAL_MODELS.md)) |
-| `harnesslab tasks` | List benchmark tasks |
-| `harnesslab validate [--task <id>]` | Check that tasks are well formed (non-vacuous, reference solution passes) |
+| `harnesslab tasks [--split dev\|heldout] [--category <c>]` | List benchmark tasks with category, difficulty and split |
+| `harnesslab validate [--task <id>]` | Check that tasks are well formed: non-vacuous, reference solution passes, and every decoy (plausible wrong fix) passes the visible tests but fails the hidden ones |
 | `harnesslab run --task <id>` | Run a task and verify it with the hidden tests |
-| `harnesslab bench` | Run several tasks (`--task` repeatable, `--repeats N`), write one JSON line per run (`--out`), one trace per run (`--trace-dir`), and print a summary (sequential for now; parallel in Week 5) |
+| `harnesslab bench` | Run several tasks (`--task` repeatable, `--split`, `--category`, `--repeats N`), write one JSON line per run (`--out`), one trace per run (`--trace-dir`), and print a summary (sequential for now; parallel in Week 5) |
 
 `run` and `bench` options: `--model scripted|openai`, `--model-name`, `--base-url`, `--api-key-env`, `--sandbox host|docker`, `--docker-image`, `--workspace-quota-mb`, `--tenant`, `--trace <file>`, `--unsafe-host`.
 

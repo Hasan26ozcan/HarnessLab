@@ -16,7 +16,8 @@ from harnesslab.sandbox.local import LocalSandbox
 
 def _result(**overrides) -> TaskResult:
     base = dict(
-        task_id="t", repeat=1, tenant_id="default", model="m", sandbox="host", passed=True,
+        task_id="t", category="bugfix", difficulty=1, split="dev", repeat=1,
+        tenant_id="default", model="m", sandbox="host", passed=True,
         stop_reason="done", error=None, steps=3, tool_errors=0, input_tokens=10,
         output_tokens=5, agent_s=1.0, verify_s=0.1, tests_run=6, trace=None,
     )  # fmt: skip
@@ -70,7 +71,21 @@ def test_summary_separates_model_errors_from_failures():
     assert summary["model_error_runs"] == 1
     assert summary["stop_reasons"] == {"done": 1, "error": 1, "max_steps": 1}
     assert summary["per_task"] == {"a": "1/2", "b": "0/1"}
+    assert summary["per_category"] == {"bugfix": "1/3"}
+    assert summary["per_split"] == {"dev": "1/3"}
     assert summary["input_tokens"] == 30 and summary["mean_steps"] == pytest.approx(2.0)
+
+
+def test_summary_groups_results_by_category_difficulty_and_split():
+    rows = [
+        _result(category="bugfix", difficulty=1, split="dev", passed=True),
+        _result(category="feature", difficulty=3, split="heldout", passed=False),
+        _result(category="feature", difficulty=3, split="heldout", passed=True),
+    ]
+    summary = summarize(rows)
+    assert summary["per_category"] == {"bugfix": "1/1", "feature": "1/2"}
+    assert summary["per_difficulty"] == {"1": "1/1", "3": "1/2"}
+    assert summary["per_split"] == {"dev": "1/1", "heldout": "1/2"}
 
 
 def test_summary_of_nothing_is_zeroes_not_an_error():

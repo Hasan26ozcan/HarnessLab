@@ -13,7 +13,14 @@ from pathlib import Path
 
 from harnesslab import __version__
 from harnesslab.bench.runner import result_to_dict, run_task, summarize
-from harnesslab.bench.task import SandboxFactory, list_task_ids, load_task
+from harnesslab.bench.task import (
+    CATEGORIES,
+    SPLITS,
+    SandboxFactory,
+    list_task_ids,
+    load_task,
+    select_tasks,
+)
 from harnesslab.bench.validate import validate_task
 from harnesslab.core.models import ModelAdapter, ScriptedModel
 from harnesslab.core.openai_compat import OpenAICompatModel
@@ -76,10 +83,16 @@ def _cmd_doctor(_: argparse.Namespace) -> int:
     return 0 if ok_required else 1
 
 
-def _cmd_tasks(_: argparse.Namespace) -> int:
-    for task_id in list_task_ids():
-        task = load_task(task_id)
-        print(f"{task.id}: {task.title}")
+def _cmd_tasks(args: argparse.Namespace) -> int:
+    try:
+        tasks = select_tasks(split=args.split, category=args.category)
+    except (ValueError, FileNotFoundError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    for task in tasks:
+        print(f"{task.id:<14} {task.category:<10} d{task.difficulty} {task.split:<8} {task.title}")
+    counts = {name: sum(t.split == name for t in tasks) for name in SPLITS}
+    print(f"{len(tasks)} tasks (" + ", ".join(f"{n} {k}" for k, n in counts.items()) + ")")
     return 0
 
 
@@ -193,10 +206,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
 def _cmd_bench(args: argparse.Namespace) -> int:
     try:
         args.tenant = validate_tenant_id(args.tenant)
-        task_ids = args.task or list_task_ids()
-        tasks = [load_task(task_id) for task_id in task_ids]
+        tasks = select_tasks(args.task, split=args.split, category=args.category)
     except (ValueError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not tasks:
+        print("error: no tasks match the given filters", file=sys.stderr)
         return 2
     if args.repeats < 1:
         print("error: --repeats must be at least 1", file=sys.stderr)
@@ -252,6 +267,12 @@ def _cmd_bench(args: argparse.Namespace) -> int:
     summary = summarize(results)
     print(f"\npassed: {summary['passed']}/{summary['runs']} ({summary['pass_rate']:.0%})")
     print("per task: " + ", ".join(f"{t} {v}" for t, v in summary["per_task"].items()))
+    for label, key in (
+        ("category", "per_category"),
+        ("difficulty", "per_difficulty"),
+        ("split", "per_split"),
+    ):
+        print(f"per {label}: " + ", ".join(f"{k} {v}" for k, v in summary[key].items()))
     print(
         f"mean steps: {summary['mean_steps']:.1f}, tokens: {summary['input_tokens']} in / "
         f"{summary['output_tokens']} out, tool errors: {summary['tool_errors']}"
@@ -264,6 +285,11 @@ def _cmd_bench(args: argparse.Namespace) -> int:
     if out_path is not None:
         print(f"results: {out_path}")
     return 0 if summary["passed"] == summary["runs"] else 1
+
+
+def _add_task_filters(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--split", choices=SPLITS, help="only tasks in this split")
+    parser.add_argument("--category", choices=CATEGORIES, help="only tasks in this category")
 
 
 def _add_model_options(parser: argparse.ArgumentParser) -> None:
@@ -320,6 +346,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.set_defaults(func=_cmd_doctor)
 
     p_tasks = sub.add_parser("tasks", help="list benchmark tasks")
+    _add_task_filters(p_tasks)
     p_tasks.set_defaults(func=_cmd_tasks)
 
     p_validate = sub.add_parser("validate", help="check that benchmark tasks are well formed")
@@ -336,6 +363,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.add_argument(
         "--task", action="append", help="task id; repeat the flag to select several (default: all)"
     )
+    _add_task_filters(p_bench)
     p_bench.add_argument("--repeats", type=int, default=1, help="runs per task (default: 1)")
     p_bench.add_argument("--out", help="write one JSON line per run to this file")
     p_bench.add_argument("--trace-dir", help="write one JSONL trace per run into this directory")

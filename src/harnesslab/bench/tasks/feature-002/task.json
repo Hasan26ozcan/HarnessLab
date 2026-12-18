@@ -1,0 +1,11 @@
+{
+  "id": "feature-002",
+  "title": "Implement LRUCache",
+  "prompt": "Implement the LRUCache class in lru.py. It is currently a stub whose methods raise NotImplementedError. The docstrings describe the exact behavior: read them carefully and follow them. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 14,
+  "min_tests": 13,
+  "category": "feature",
+  "difficulty": 2,
+  "split": "dev"
+}

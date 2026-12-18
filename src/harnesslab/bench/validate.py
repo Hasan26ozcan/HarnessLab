@@ -5,15 +5,31 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from harnesslab.bench.task import Task, materialize, verify
+from harnesslab.bench.task import (
+    CATEGORIES,
+    DIFFICULTIES,
+    SPLITS,
+    Task,
+    materialize,
+    overlay,
+    verify,
+)
 from harnesslab.core.loop import run_agent
 from harnesslab.core.models import ScriptedModel
 from harnesslab.core.tools import Workspace, default_tools
+from harnesslab.sandbox.local import LocalSandbox
 
 
 def validate_task(task: Task) -> list[str]:
     """Return a list of problems with ``task``; an empty list means it is valid."""
     problems: list[str] = []
+
+    if task.category not in CATEGORIES:
+        problems.append(f"category must be one of {', '.join(CATEGORIES)} (got {task.category!r})")
+    if task.difficulty not in DIFFICULTIES:
+        problems.append(f"difficulty must be one of {DIFFICULTIES} (got {task.difficulty})")
+    if task.split not in SPLITS:
+        problems.append(f"split must be one of {', '.join(SPLITS)} (got {task.split!r})")
 
     if not task.workspace_dir.is_dir():
         problems.append("missing workspace/ directory")
@@ -70,4 +86,36 @@ def validate_task(task: Task) -> list[str]:
         elif after.tests_run is not None and before.tests_run not in (None, after.tests_run):
             problems.append("test count differs between unsolved and solved runs")
 
+        # 3. Decoys: plausible wrong fixes must look finished (visible tests pass) and still
+        #    be rejected by the hidden tests. This measures how well the hidden tests discriminate.
+        problems.extend(_check_decoys(task, Path(tmp)))
+
+    return problems
+
+
+def _check_decoys(task: Task, tmp: Path) -> list[str]:
+    names = task.decoy_names()
+    if not names:
+        return ["no decoys: add at least one plausible wrong fix that passes the visible tests"]
+    problems = []
+    for name in names:
+        workspace = tmp / f"decoy-{name}"
+        materialize(task, workspace)
+        touched = overlay(task.decoys_dir / name, workspace)
+        if not touched:
+            problems.append(f"decoy {name!r} contains no files")
+            continue
+        if any(path.parts[0] in task.test_dirs for path in touched):
+            problems.append(f"decoy {name!r} changes the visible tests")
+            continue
+        visible = LocalSandbox(workspace).exec(task.test_command, 120)
+        if visible.returncode != 0:
+            problems.append(
+                f"decoy {name!r} fails the visible tests, so it is not a tempting wrong fix"
+            )
+            continue
+        if verify(task, workspace).passed:
+            problems.append(
+                f"decoy {name!r} passes the hidden tests: the hidden tests are too weak"
+            )
     return problems

@@ -63,8 +63,9 @@ def test_huge_output_does_not_grow_harness_memory():
 
 
 def test_output_exactly_at_the_cap_is_not_truncated():
-    result = run_capped(_py("import sys; sys.stdout.write('y' * 1000)"), shell=True,
-                        timeout_s=10, max_bytes=1000)
+    result = run_capped(
+        _py("import sys; sys.stdout.write('y' * 1000)"), shell=True, timeout_s=10, max_bytes=1000
+    )
     assert not result.output_truncated and len(result.output) == 1000
 
 
@@ -76,8 +77,9 @@ def test_stdin_is_closed_so_a_reading_command_does_not_hang():
 
 
 def test_invalid_utf8_does_not_crash():
-    result = run_capped(_py("import sys; sys.stdout.buffer.write(b'\\xff\\xfe ok')"), shell=True,
-                        timeout_s=10)
+    result = run_capped(
+        _py("import sys; sys.stdout.buffer.write(b'\\xff\\xfe ok')"), shell=True, timeout_s=10
+    )
     assert "ok" in result.output
 
 

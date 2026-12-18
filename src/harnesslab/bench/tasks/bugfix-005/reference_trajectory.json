@@ -1,0 +1,39 @@
+[
+  {
+    "content": "I'll read the relevant files first.",
+    "tool_calls": [
+      {
+        "name": "read_file",
+        "arguments": {
+          "path": "calendar_util.py"
+        }
+      }
+    ]
+  },
+  {
+    "content": "Applying the fix.",
+    "tool_calls": [
+      {
+        "name": "write_file",
+        "arguments": {
+          "path": "calendar_util.py",
+          "content": "\"\"\"Calendar helpers. No clock access: every date is passed in.\"\"\"\n\n\ndef is_leap_year(year):\n    \"\"\"Return True for Gregorian leap years.\n\n    A year is a leap year if it is divisible by 4, except century years, which must be\n    divisible by 400 (1900 is not a leap year, 2000 is).\n    \"\"\"\n    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)\n\n\ndef days_in_month(year, month):\n    \"\"\"Return the number of days in ``month`` (1-12) of ``year``.\n\n    Raises ``ValueError`` if ``month`` is not between 1 and 12.\n    \"\"\"\n    if not 1 <= month <= 12:\n        raise ValueError(f\"invalid month: {month}\")\n    if month == 2:\n        return 29 if is_leap_year(year) else 28\n    return 30 if month in (4, 6, 9, 11) else 31\n\n\ndef add_months(year, month, day, months):\n    \"\"\"Return ``(year, month, day)`` moved by ``months`` calendar months (may be negative).\n\n    If the target month is shorter than ``day``, the day becomes the last day of the target\n    month (January 31 plus one month is February 28, or 29 in a leap year).\n    \"\"\"\n    total = year * 12 + (month - 1) + months\n    new_year, zero_based = divmod(total, 12)\n    new_month = zero_based + 1\n    return new_year, new_month, min(day, days_in_month(new_year, new_month))\n"
+        }
+      }
+    ]
+  },
+  {
+    "content": "Running the tests.",
+    "tool_calls": [
+      {
+        "name": "run_command",
+        "arguments": {
+          "command": "python -m unittest discover -s tests"
+        }
+      }
+    ]
+  },
+  {
+    "content": "Fixed the leap year rule and the month arithmetic; all tests pass."
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "id": "bugfix-005",
+  "title": "Calendar arithmetic is wrong in some months and years",
+  "prompt": "calendar_util.py gives wrong answers for some dates. is_leap_year, days_in_month and add_months should behave as their docstrings say. Find and fix the bugs without changing the function signatures. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 14,
+  "min_tests": 12,
+  "category": "bugfix",
+  "difficulty": 2,
+  "split": "heldout"
+}

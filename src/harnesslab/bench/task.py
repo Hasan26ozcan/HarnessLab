@@ -2,10 +2,12 @@
 
 Task layout (``bench/tasks/<id>/``):
 
-    task.json                  id, title, prompt, test_command, max_steps,
-                               optional: test_dirs, min_tests
+    task.json                  id, title, prompt, test_command, max_steps, category,
+                               difficulty, split; optional: test_dirs, min_tests
     workspace/                 files the agent starts with (includes visible tests)
     hidden/                    files added only at verification time (hidden tests)
+    decoys/<name>/             plausible WRONG fixes (files overlaid on the workspace); each must
+                               pass the visible tests and fail the hidden ones
     reference_trajectory.json  a scripted solution, used as a harness regression test
 
 See docs/TASK_AUTHORING.md for the rules a task must follow.
@@ -29,6 +31,10 @@ SandboxFactory = Callable[[Path], Sandbox]
 
 TASKS_DIR = Path(__file__).parent / "tasks"
 _TASK_ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+CATEGORIES = ("bugfix", "multi-file", "feature", "refactor")
+DIFFICULTIES = (1, 2, 3)
+SPLITS = ("dev", "heldout")
 _UNITTEST_COUNT = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
 _IGNORE_PATTERNS = shutil.ignore_patterns("__pycache__", "*.pyc")
 
@@ -76,6 +82,18 @@ class Task:
     root: Path
     test_dirs: tuple[str, ...] = ("tests",)
     min_tests: int = 0
+    category: str = ""
+    difficulty: int = 0
+    split: str = ""
+
+    @property
+    def decoys_dir(self) -> Path:
+        return self.root / "decoys"
+
+    def decoy_names(self) -> list[str]:
+        if not self.decoys_dir.is_dir():
+            return []
+        return sorted(p.name for p in self.decoys_dir.iterdir() if p.is_dir())
 
     @property
     def workspace_dir(self) -> Path:
@@ -129,7 +147,48 @@ def load_task(task_id: str, tasks_dir: Path = TASKS_DIR) -> Task:
         root=root,
         test_dirs=tuple(_safe_relative_dir(d) for d in raw.get("test_dirs", ["tests"])),
         min_tests=int(raw.get("min_tests", 0)),
+        category=str(raw.get("category", "")),
+        difficulty=int(raw.get("difficulty", 0)),
+        split=str(raw.get("split", "")),
     )
+
+
+def select_tasks(
+    task_ids: list[str] | None = None,
+    *,
+    split: str | None = None,
+    category: str | None = None,
+    tasks_dir: Path = TASKS_DIR,
+) -> list[Task]:
+    """Load tasks, optionally restricted to ids, a split and/or a category.
+
+    Unknown ids raise ``FileNotFoundError``; an unknown split or category selects nothing
+    (the CLI rejects those values before calling this).
+    """
+    ids = task_ids if task_ids else list_task_ids(tasks_dir)
+    tasks = [load_task(task_id, tasks_dir) for task_id in ids]
+    return [
+        t
+        for t in tasks
+        if (split is None or t.split == split) and (category is None or t.category == category)
+    ]
+
+
+def overlay(files_dir: Path, destination: Path) -> list[Path]:
+    """Copy the regular files under ``files_dir`` over ``destination``; return their paths.
+
+    Used to apply a decoy (a wrong fix) to a materialized workspace. Paths are relative to
+    ``files_dir``.
+    """
+    copied = []
+    for source in sorted(files_dir.rglob("*")):
+        if source.is_file() and "__pycache__" not in source.parts:
+            relative = source.relative_to(files_dir)
+            target = destination / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            copied.append(relative)
+    return copied
 
 
 def materialize(task: Task, destination: Path) -> None:

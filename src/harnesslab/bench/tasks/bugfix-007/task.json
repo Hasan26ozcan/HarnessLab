@@ -1,0 +1,11 @@
+{
+  "id": "bugfix-007",
+  "title": "slugify mishandles punctuation and accents",
+  "prompt": "slugify(text) in textutil.py does not follow its docstring for some inputs. Fix it so that it does, without changing its signature. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 14,
+  "min_tests": 9,
+  "category": "bugfix",
+  "difficulty": 2,
+  "split": "dev"
+}
