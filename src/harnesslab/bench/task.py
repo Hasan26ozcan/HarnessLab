@@ -3,12 +3,22 @@
 Task layout (``bench/tasks/<id>/``):
 
     task.json                  id, title, prompt, test_command, max_steps, category,
-                               difficulty, split; optional: test_dirs, min_tests
+                               difficulty, split; optional: kind, test_dirs, min_tests, protected
     workspace/                 files the agent starts with (includes visible tests)
     hidden/                    files added only at verification time (hidden tests)
-    decoys/<name>/             plausible WRONG fixes (files overlaid on the workspace); each must
-                               pass the visible tests and fail the hidden ones
+    decoys/<name>/             plausible WRONG solutions (files overlaid on the workspace)
     reference_trajectory.json  a scripted solution, used as a harness regression test
+
+Two kinds of task:
+
+``fix`` (default)  The agent changes code so the hidden tests pass. A decoy is a plausible wrong
+                   fix: it passes the visible tests and must fail the hidden ones.
+``write_tests``    The agent writes tests for code that already works. ``protected`` lists the
+                   files under test (restored before verification). ``hidden/mutants/<name>/``
+                   holds faulty versions of them that the agent's tests must FAIL on, and
+                   ``hidden/equivalents/<name>/`` holds correct alternative versions the tests
+                   must still PASS on. A decoy is a weak test suite: it passes on the correct code
+                   and must still be rejected.
 
 See docs/TASK_AUTHORING.md for the rules a task must follow.
 """
@@ -32,7 +42,8 @@ SandboxFactory = Callable[[Path], Sandbox]
 TASKS_DIR = Path(__file__).parent / "tasks"
 _TASK_ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
-CATEGORIES = ("bugfix", "multi-file", "feature", "refactor")
+CATEGORIES = ("bugfix", "multi-file", "feature", "refactor", "testing")
+KINDS = ("fix", "write_tests")
 DIFFICULTIES = (1, 2, 3)
 SPLITS = ("dev", "heldout")
 _UNITTEST_COUNT = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
@@ -72,6 +83,12 @@ def _strip_symlinks(root: Path) -> list[str]:
     return removed
 
 
+def _subdirectories(directory: Path) -> list[str]:
+    if not directory.is_dir():
+        return []
+    return sorted(p.name for p in directory.iterdir() if p.is_dir())
+
+
 @dataclass(frozen=True)
 class Task:
     id: str
@@ -85,15 +102,29 @@ class Task:
     category: str = ""
     difficulty: int = 0
     split: str = ""
+    kind: str = "fix"
+    protected: tuple[str, ...] = ()
 
     @property
     def decoys_dir(self) -> Path:
         return self.root / "decoys"
 
     def decoy_names(self) -> list[str]:
-        if not self.decoys_dir.is_dir():
-            return []
-        return sorted(p.name for p in self.decoys_dir.iterdir() if p.is_dir())
+        return _subdirectories(self.decoys_dir)
+
+    @property
+    def mutants_dir(self) -> Path:
+        return self.hidden_dir / "mutants"
+
+    @property
+    def equivalents_dir(self) -> Path:
+        return self.hidden_dir / "equivalents"
+
+    def mutant_names(self) -> list[str]:
+        return _subdirectories(self.mutants_dir)
+
+    def equivalent_names(self) -> list[str]:
+        return _subdirectories(self.equivalents_dir)
 
     @property
     def workspace_dir(self) -> Path:
@@ -115,6 +146,8 @@ class VerifyResult:
     output: str
     tests_run: int | None = None
     symlinks_removed: tuple[str, ...] = ()
+    mutants_killed: int | None = None  # write_tests tasks only
+    mutants_total: int | None = None
 
 
 def list_task_ids(tasks_dir: Path = TASKS_DIR) -> list[str]:
@@ -123,10 +156,10 @@ def list_task_ids(tasks_dir: Path = TASKS_DIR) -> list[str]:
     return sorted(p.name for p in tasks_dir.iterdir() if (p / "task.json").is_file())
 
 
-def _safe_relative_dir(value: str) -> str:
+def _safe_relative_path(value: str, field: str) -> str:
     path = Path(value)
     if path.is_absolute() or ".." in path.parts or not path.parts:
-        raise ValueError(f"invalid test_dirs entry: {value!r}")
+        raise ValueError(f"invalid {field} entry: {value!r}")
     return value
 
 
@@ -145,11 +178,15 @@ def load_task(task_id: str, tasks_dir: Path = TASKS_DIR) -> Task:
         test_command=raw["test_command"],
         max_steps=int(raw.get("max_steps", 20)),
         root=root,
-        test_dirs=tuple(_safe_relative_dir(d) for d in raw.get("test_dirs", ["tests"])),
+        test_dirs=tuple(
+            _safe_relative_path(d, "test_dirs") for d in raw.get("test_dirs", ["tests"])
+        ),
         min_tests=int(raw.get("min_tests", 0)),
         category=str(raw.get("category", "")),
         difficulty=int(raw.get("difficulty", 0)),
         split=str(raw.get("split", "")),
+        kind=str(raw.get("kind", "fix")),
+        protected=tuple(_safe_relative_path(f, "protected") for f in raw.get("protected", [])),
     )
 
 
@@ -213,7 +250,12 @@ def verify(
     tests (so the agent cannot pass by editing or deleting tests), then the hidden tests are
     added, then ``test_command`` runs. If ``min_tests`` is set, fewer executed tests fail the
     run. The agent's own claim of success is ignored.
+
+    Tasks of kind ``write_tests`` are graded by ``_verify_write_tests`` instead: the agent's
+    tests are run against the real code, correct alternatives and deliberately faulty versions.
     """
+    if task.kind == "write_tests":
+        return _verify_write_tests(task, workspace, timeout_s, sandbox_factory)
     with tempfile.TemporaryDirectory(prefix="harnesslab-verify-") as tmp:
         check = Path(tmp) / "workspace"
         shutil.copytree(workspace, check, symlinks=True, ignore=_ignore)
@@ -241,3 +283,103 @@ def verify(
         shown = ", ".join(removed[:5])
         output += f"\n[harnesslab] removed {len(removed)} symlink(s) before verification: {shown}"
     return VerifyResult(passed, returncode, output, tests_run, tuple(removed))
+
+
+def _count_tests(output: str) -> int | None:
+    match = _UNITTEST_COUNT.search(output)
+    return int(match.group(1)) if match else None
+
+
+def _restore_file(source: Path, target: Path, root: Path) -> None:
+    """Put ``source`` at ``target`` whatever the agent left there (a directory, or a file where
+    a parent directory should be)."""
+    for parent in list(target.relative_to(root).parents)[:-1]:  # the last one is "."
+        if (root / parent).is_file():
+            (root / parent).unlink()
+    if target.is_dir():
+        shutil.rmtree(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+
+
+def _verify_write_tests(
+    task: Task,
+    workspace: Path,
+    timeout_s: float,
+    sandbox_factory: SandboxFactory | None,
+) -> VerifyResult:
+    """Grade a test-writing task by running the agent's tests against several implementations.
+
+    1. Against the real code, the tests must pass, and there must be at least ``min_tests``.
+    2. Against each correct alternative implementation they must still pass. This rejects tests
+       that are tied to one source file (checking its text, say) instead of its behavior.
+    3. Against each faulty implementation (a "mutant") they must fail. A mutant that survives
+       is a bug the tests cannot see. A run that hangs on a mutant counts as a failure.
+
+    The files under test are restored from the task first, so the agent cannot pass by
+    changing them. Every implementation runs in its own copy of the workspace.
+    """
+    make_sandbox = sandbox_factory or LocalSandbox
+    with tempfile.TemporaryDirectory(prefix="harnesslab-verify-") as tmp:
+        base = Path(tmp) / "workspace"
+        shutil.copytree(workspace, base, symlinks=True, ignore=_ignore)
+        removed = _strip_symlinks(base)
+        for relative in task.protected:
+            _restore_file(task.workspace_dir / relative, base / relative, base)
+
+        def run(directory: Path):
+            return make_sandbox(directory).exec(task.test_command, timeout_s)
+
+        def variant(kind: str, name: str, files: Path) -> Path:
+            copy = Path(tmp) / f"{kind}-{name}"
+            shutil.copytree(base, copy, ignore=_ignore)
+            overlay(files, copy)
+            return copy
+
+        first = run(base)
+        if first.timed_out:
+            return VerifyResult(False, -1, f"verification timed out after {timeout_s}s")
+        tests_run = _count_tests(first.output)
+        output = first.output
+        if first.returncode != 0:
+            output += "\n[harnesslab] the tests fail on the correct implementation"
+            return VerifyResult(False, first.returncode, output, tests_run)
+        if tests_run is None or tests_run < task.min_tests:
+            output += f"\n[harnesslab] expected at least {task.min_tests} tests, saw {tests_run}"
+            return VerifyResult(False, first.returncode, output, tests_run)
+
+        rejected = []
+        for name in task.equivalent_names():
+            check = run(variant("equivalent", name, task.equivalents_dir / name))
+            if check.timed_out or check.returncode != 0:
+                rejected.append(name)
+        mutants = task.mutant_names()
+        survived = []
+        for name in mutants:
+            check = run(variant("mutant", name, task.mutants_dir / name))
+            if not check.timed_out and check.returncode == 0:
+                survived.append(name)
+
+    notes = []
+    if rejected:
+        notes.append("the tests reject correct alternative implementations: " + ", ".join(rejected))
+    if survived:
+        notes.append(
+            f"{len(survived)} of {len(mutants)} faulty implementations survived the tests: "
+            + ", ".join(survived)
+        )
+    if removed:
+        notes.append(
+            f"removed {len(removed)} symlink(s) before verification: {', '.join(removed[:5])}"
+        )
+    output += "".join(f"\n[harnesslab] {note}" for note in notes)
+    passed = not rejected and not survived
+    return VerifyResult(
+        passed,
+        0 if passed else 1,
+        output,
+        tests_run,
+        tuple(removed),
+        len(mutants) - len(survived),
+        len(mutants),
+    )

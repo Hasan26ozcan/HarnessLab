@@ -2,7 +2,7 @@
 
 **An open-source harness and evaluation stack that makes coding agents measurable, safe, and debuggable.**
 
-> **Status:** Week 2 of 10. The agent loop, tools, tracing, twelve benchmark tasks with decoy validation, a hardened verifier, a Docker sandbox, an OpenAI-compatible model adapter, a benchmark runner (`bench`) and tenant ids are implemented and tested. Real model runs and the Docker tests on a real daemon are the next milestone; see the [roadmap](docs/ROADMAP.md).
+> **Status:** Week 2 of 10. The agent loop, tools, tracing, sixteen benchmark tasks (including test-writing tasks graded against hidden faulty implementations) with decoy validation, a hardened verifier, a Docker sandbox, an OpenAI-compatible model adapter, a benchmark runner (`bench`) and tenant ids are implemented and tested. Real model runs and the Docker tests on a real daemon are the next milestone; see the [roadmap](docs/ROADMAP.md).
 
 ## What is HarnessLab?
 
@@ -40,7 +40,7 @@ harnesslab serve                      # multi-tenant HTTP API
 |---|---|
 | `harnesslab version`, `doctor` | Version; check Python, Docker (and its daemon), git, and the GPU with a rough model-size ceiling ([local models guide](docs/LOCAL_MODELS.md)) |
 | `harnesslab tasks [--split dev\|heldout] [--category <c>]` | List benchmark tasks with category, difficulty and split |
-| `harnesslab validate [--task <id>]` | Check that tasks are well formed: non-vacuous, reference solution passes, and every decoy (plausible wrong fix) passes the visible tests but fails the hidden ones |
+| `harnesslab validate [--task <id>]` | Check that tasks are well formed: non-vacuous, reference solution passes, and every decoy (plausible wrong fix, or for test-writing tasks a weak test suite) is rejected |
 | `harnesslab run --task <id>` | Run a task and verify it with the hidden tests |
 | `harnesslab bench` | Run several tasks (`--task` repeatable, `--split`, `--category`, `--repeats N`), write one JSON line per run (`--out`), one trace per run (`--trace-dir`), and print a summary (sequential for now; parallel in Week 5) |
 

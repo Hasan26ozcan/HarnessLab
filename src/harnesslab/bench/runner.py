@@ -50,6 +50,8 @@ class TaskResult:
     verify_s: float
     tests_run: int | None
     trace: str | None
+    mutants_killed: int | None = None  # test-writing tasks only
+    mutants_total: int | None = None
 
 
 @dataclass
@@ -111,6 +113,8 @@ def run_task(
         verify_s=round(verify_s, 3),
         tests_run=verdict.tests_run,
         trace=str(trace_path) if trace_path else None,
+        mutants_killed=verdict.mutants_killed,
+        mutants_total=verdict.mutants_total,
     )
     return TaskOutcome(result, run, verdict)
 
@@ -158,4 +162,6 @@ def summarize(results: Iterable[TaskResult]) -> dict[str, Any]:
         "per_category": ratios(per_category),
         "per_difficulty": ratios(per_difficulty),
         "per_split": ratios(per_split),
+        "mutants_killed": sum(r.mutants_killed or 0 for r in rows),
+        "mutants_total": sum(r.mutants_total or 0 for r in rows),
     }

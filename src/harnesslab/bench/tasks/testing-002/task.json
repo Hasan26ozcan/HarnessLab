@@ -1,0 +1,15 @@
+{
+  "id": "testing-002",
+  "title": "Write tests for a bank account",
+  "kind": "write_tests",
+  "prompt": "The module `account.py` is documented in its docstrings and works correctly. Write a unittest test suite for it in `tests/test_account.py` (standard library only). Your tests are run against the real module, which they must pass, against other correct implementations of the same documented behavior, which they must also pass, and against several deliberately faulty versions, each of which they must fail. So test the documented behavior through the public interface only, cover the edge cases, and do not depend on implementation details. Write at least 5 tests. Do not change `account.py`: changes to it are discarded. Run the tests with: python -m unittest discover -s tests",
+  "test_command": "python -m unittest discover -s tests",
+  "max_steps": 14,
+  "min_tests": 5,
+  "protected": [
+    "account.py"
+  ],
+  "category": "testing",
+  "difficulty": 2,
+  "split": "dev"
+}

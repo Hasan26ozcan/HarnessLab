@@ -195,7 +195,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
         calls = ", ".join(call.name for call in step.response.tool_calls) or "(final answer)"
         print(f"step {step.index}: {calls}")
     print(f"stop:   {run.stop_reason}" + (f" ({run.error})" if run.error else ""))
-    print(f"result: {'PASS' if verdict.passed else 'FAIL'} (hidden tests)")
+    checked = "hidden mutants" if task.kind == "write_tests" else "hidden tests"
+    print(f"result: {'PASS' if verdict.passed else 'FAIL'} ({checked})")
+    if verdict.mutants_total is not None:
+        print(f"mutants killed: {verdict.mutants_killed}/{verdict.mutants_total}")
     if not verdict.passed:
         print(verdict.output)
     if trace_path is not None:
@@ -255,6 +258,8 @@ def _cmd_bench(args: argparse.Namespace) -> int:
                         handle.write(json.dumps(result_to_dict(result)) + "\n")
                 mark = "PASS" if result.passed else "FAIL"
                 note = f" ({result.error})" if result.error else ""
+                if result.mutants_total is not None and result.mutants_killed is not None:
+                    note += f" [mutants killed {result.mutants_killed}/{result.mutants_total}]"
                 print(
                     f"[{mark}] {task.id} r{repeat}: {result.steps} steps, "
                     f"{result.input_tokens}+{result.output_tokens} tokens, "
@@ -277,6 +282,8 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         f"mean steps: {summary['mean_steps']:.1f}, tokens: {summary['input_tokens']} in / "
         f"{summary['output_tokens']} out, tool errors: {summary['tool_errors']}"
     )
+    if summary["mutants_total"]:
+        print(f"mutants killed: {summary['mutants_killed']}/{summary['mutants_total']}")
     if summary["model_error_runs"]:
         print(
             f"warning: {summary['model_error_runs']} run(s) stopped with a model error. They say "

@@ -7,10 +7,12 @@ A task is only useful if its result means something. These rules exist so that a
 ```
 src/harnesslab/bench/tasks/<id>/
   task.json                  id, title, prompt, test_command, max_steps, min_tests,
-                             category, difficulty, split
+                             category, difficulty, split (and for test-writing tasks:
+                             kind, protected)
   workspace/                 starting files, including the visible tests
   hidden/                    hidden tests, added only at verification time
-  decoys/<name>/             plausible WRONG fixes (files overlaid on the workspace)
+                             (test-writing tasks: hidden/mutants and hidden/equivalents)
+  decoys/<name>/             plausible WRONG solutions (files overlaid on the workspace)
   reference_trajectory.json  a scripted solution
 ```
 
@@ -23,8 +25,10 @@ src/harnesslab/bench/tasks/<id>/
 | `prompt` | What the agent is told. Plain text, no hints about hidden tests |
 | `test_command` | Command run in the workspace, e.g. `python -m unittest discover -s tests` |
 | `max_steps` | Step budget; roughly 3x the reference trajectory length |
-| `min_tests` | Exact number of tests that must run (visible + hidden). Catches deleted tests |
-| `category` | `bugfix`, `multi-file`, `feature` or `refactor` |
+| `min_tests` | Fix tasks: the exact number of tests that must run (visible + hidden); catches deleted tests. Test-writing tasks: the minimum number of tests the agent must write |
+| `category` | `bugfix`, `multi-file`, `feature`, `refactor` or `testing` |
+| `kind` | `fix` (default) or `write_tests`. Test-writing tasks must use the `testing` category and no other task may |
+| `protected` | Test-writing tasks only: the files under test. They are restored from `workspace/` before verification, so the agent cannot pass by changing them |
 | `difficulty` | 1, 2 or 3. An a-priori estimate by the author; recalibrate it from real solve rates once models have run |
 | `split` | `dev` or `heldout` (see below) |
 | `test_dirs` | Optional, default `["tests"]`. Directories reset to the original visible tests before verification |
@@ -63,11 +67,34 @@ src/harnesslab/bench/tasks/<id>/
 - `category`, `difficulty` and `split` are valid.
 - Every task has decoys; each decoy changes no visible test, **passes the visible tests** and **fails the hidden tests**.
 
+Test-writing tasks (`kind: write_tests`) are checked differently, see below.
+
 ## How verification works
 
 Verification executes the agent's code, so `harnesslab run` runs it in the same sandbox as the run itself. `harnesslab validate` runs only trusted reference solutions and does so on the host.
 
 Verification runs in a copy of the agent's final workspace. Directories listed in `test_dirs` are replaced with the original visible tests, the hidden tests are added, and `test_command` runs. An agent therefore cannot pass by editing or deleting tests, and its own claim of success is ignored.
+
+## Test-writing tasks
+
+Not every engineering task is "make the failing test pass". Here the code already works and the agent has to write the tests. A test suite is good if it passes on correct code and fails on broken code, so that is exactly how it is graded (`harnesslab validate` explains each rule that fails):
+
+1. The agent's tests must pass on the real code, and there must be at least `min_tests` of them.
+2. They must pass on every **equivalent** (`hidden/equivalents/<name>/`): a different but correct implementation of the same documented behavior. This rejects tests that read the source text or private attributes.
+3. They must fail on every **mutant** (`hidden/mutants/<name>/`): the real code with one deliberate, plausible bug. A mutant the tests cannot see counts against the agent; the run reports `mutants killed k/n`. A run that hangs on a mutant counts as killing it.
+
+Variants overlay only the `protected` files, each in its own fresh copy of the workspace (no bytecode cache is shared between them).
+
+Rules for writing one:
+
+1. **Document the behavior in the module.** Every mutant must break something the docstring states; a hidden rule would punish an agent for not guessing it.
+2. **At least 3 mutants and 1 equivalent.** Make the mutants subtle: boundary conditions, ordering, input mutation, error cases, state left behind after a failure. A mutant that breaks everything is killed by any test and measures nothing. Each mutant must import cleanly.
+3. **Prove the equivalents are equivalent.** Compare them with the real code on thousands of random inputs (the shipped tasks were checked this way) before trusting them.
+4. **Decoys are weak test suites** under `decoys/<name>/tests/`. Each must pass on the real code, have at least `min_tests` tests, and still be rejected. A good set has one decoy that only tests the happy path and one that tests most things but misses a few edge cases. A decoy that couples itself to private state (and is rejected by the equivalents) is also welcome.
+5. **The reference trajectory writes a full test suite** that kills every mutant and passes every equivalent. `validate` replays it through the real loop.
+6. Keep `min_tests` modest (5 or so). It guards against an empty suite; the mutants do the grading.
+
+What this does not catch: tests that kill mutants by accident (a crash instead of a failed assertion) count as killing them, and an agent could in principle target the exact mutants listed in this repository if it had read them, which is why the held-out split matters.
 
 ## Held-out tasks
 
