@@ -67,6 +67,6 @@ Example rule: a `tool-output` that was truncated, followed by a model step that 
 
 ## Decision gates
 
-1. **Week 4:** can a run be fully reconstructed from the typed trace alone? If not, the schema is revised before anything is built on it.
+1. **Week 4:** can a run be fully reconstructed from the typed trace alone? If not, the schema is revised before anything is built on it. **Result (Day 9): yes.** All 16 benchmark runs, plus error, tool-error and multi-step runs, rebuild to the same message list as the live run ([spec 003](specs/003-trace-schema.md)). The gate covers what the loop records today; it will be re-run whenever the schema changes.
 2. **Week 8:** run the fault-injection experiment on two diagnosers, flat rules and ontology-based rules. Report accuracy for both, whatever the result.
 3. If the ontology-based diagnoser is not at least as accurate and clearly easier to extend, reduce it to a documented taxonomy and say so in the write-up.

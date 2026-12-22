@@ -43,6 +43,7 @@ harnesslab serve                      # multi-tenant HTTP API
 | `harnesslab validate [--task <id>]` | Check that tasks are well formed: non-vacuous, reference solution passes, and every decoy (plausible wrong fix, or for test-writing tasks a weak test suite) is rejected |
 | `harnesslab run --task <id>` | Run a task and verify it with the hidden tests |
 | `harnesslab bench` | Run several tasks (`--task` repeatable, `--split`, `--category`, `--repeats N`), write one JSON line per run (`--out`), one trace per run (`--trace-dir`), and print a summary (sequential for now; parallel in Week 5) |
+| `harnesslab trace FILE` | Validate a trace file against the typed schema ([spec 003](docs/specs/003-trace-schema.md)) and print a short summary: run id, tenant, stop reason, attributes, event counts, recorded error. Exit code 1 if the trace is invalid or truncated |
 
 `run` and `bench` options: `--model scripted|openai`, `--model-name`, `--base-url`, `--api-key-env`, `--sandbox host|docker`, `--docker-image`, `--workspace-quota-mb`, `--tenant`, `--trace <file>`, `--unsafe-host`.
 

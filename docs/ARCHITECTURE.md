@@ -52,3 +52,4 @@ The taxonomy is formalized as a failure ontology and refined in Week 8 using con
 
 - [001: Agent loop](specs/001-agent-loop.md)
 - [002: Sandbox, model adapter and tenancy](specs/002-sandbox-and-model-adapter.md)
+- [003: Typed trace schema](specs/003-trace-schema.md)

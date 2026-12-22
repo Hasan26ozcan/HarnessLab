@@ -26,6 +26,7 @@ def run_agent(
     max_steps: int = 20,
     trace: TraceWriter | None = None,
     tenant_id: str = DEFAULT_TENANT,
+    attrs: dict[str, str] | None = None,
 ) -> RunResult:
     tenant_id = validate_tenant_id(tenant_id)
     trace = trace or TraceWriter(None)
@@ -35,6 +36,7 @@ def run_agent(
     error: str | None = None
 
     specs = tools.specs()
+    run_started = time.perf_counter()
     trace.emit(
         "run_start",
         tenant_id=tenant_id,
@@ -42,6 +44,7 @@ def run_agent(
         system_prompt=system_prompt,
         max_steps=max_steps,
         tools=[spec["name"] for spec in specs],
+        attrs=dict(attrs or {}),
     )
 
     for index in range(max_steps):
@@ -73,6 +76,9 @@ def run_agent(
             )
             tool_started = time.perf_counter()
             result = tools.execute(call)
+            for side_event in tools.take_events():
+                kind = side_event.pop("type")
+                trace.emit(kind, step=index, call_id=call.id, **side_event)
             trace.emit(
                 "tool_result",
                 step=index,
@@ -89,5 +95,11 @@ def run_agent(
             stop_reason = "done"
             break
 
-    trace.emit("run_end", stop_reason=stop_reason, steps=len(steps), error=error)
-    return RunResult(stop_reason, steps, messages, error)
+    trace.emit(
+        "run_end",
+        stop_reason=stop_reason,
+        steps=len(steps),
+        error=error,
+        duration_s=time.perf_counter() - run_started,
+    )
+    return RunResult(stop_reason, steps, messages, error, trace.run_id)

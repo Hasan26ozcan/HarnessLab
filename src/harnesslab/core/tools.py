@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import stat
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,16 @@ class Tool:
 class ToolRegistry:
     def __init__(self, tools: list[Tool]) -> None:
         self._tools = {tool.name: tool for tool in tools}
+        self._events: list[dict[str, Any]] = []
+
+    def record(self, event_type: str, **data: Any) -> None:
+        """Let a tool report a side event (such as a sandbox command) for the trace."""
+        self._events.append({"type": event_type, **data})
+
+    def take_events(self) -> list[dict[str, Any]]:
+        """Return and clear the side events recorded since the last call."""
+        events, self._events = self._events, []
+        return events
 
     def specs(self) -> list[dict[str, Any]]:
         return [tool.spec() for tool in self._tools.values()]
@@ -148,12 +159,23 @@ def default_tools(
 
     def run_command(arguments: dict[str, Any]) -> str:
         command = _str_arg(arguments, "command")
+        started = time.perf_counter()
         result = sandbox.exec(command, command_timeout_s)
+        registry.record(
+            "sandbox_exec",
+            command=command,
+            returncode=result.returncode,
+            timed_out=result.timed_out,
+            output_truncated=result.output_truncated,
+            quota_exceeded=result.quota_exceeded,
+            isolated=sandbox.isolated,
+            duration_s=time.perf_counter() - started,
+        )
         if result.timed_out:
             raise ToolError(f"command timed out after {command_timeout_s}s")
         return truncate(f"exit code: {result.returncode}\n{result.output}", max_output_chars)
 
-    return ToolRegistry(
+    registry = ToolRegistry(
         [
             Tool(
                 "read_file",
@@ -187,3 +209,4 @@ def default_tools(
             ),
         ]
     )
+    return registry

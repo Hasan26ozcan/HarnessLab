@@ -58,6 +58,7 @@ class RunResult:
     steps: list[Step]
     messages: list[Message]
     error: str | None = None
+    run_id: str = ""
 
     @property
     def final_message(self) -> str:

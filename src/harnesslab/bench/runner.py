@@ -50,6 +50,7 @@ class TaskResult:
     verify_s: float
     tests_run: int | None
     trace: str | None
+    run_id: str = ""
     mutants_killed: int | None = None  # test-writing tasks only
     mutants_total: int | None = None
 
@@ -87,6 +88,14 @@ def run_task(
             max_steps=task.max_steps,
             trace=TraceWriter(trace_path),
             tenant_id=tenant_id,
+            attrs={
+                "task_id": task.id,
+                "category": task.category,
+                "split": task.split,
+                "model": model_label,
+                "sandbox": sandbox_label,
+                "repeat": str(repeat),
+            },
         )
         agent_s = time.perf_counter() - started
         started = time.perf_counter()
@@ -113,6 +122,7 @@ def run_task(
         verify_s=round(verify_s, 3),
         tests_run=verdict.tests_run,
         trace=str(trace_path) if trace_path else None,
+        run_id=run.run_id,
         mutants_killed=verdict.mutants_killed,
         mutants_total=verdict.mutants_total,
     )

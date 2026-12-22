@@ -26,6 +26,8 @@ from harnesslab.core.models import ModelAdapter, ScriptedModel
 from harnesslab.core.openai_compat import OpenAICompatModel
 from harnesslab.core.tenancy import DEFAULT_TENANT, validate_tenant_id
 from harnesslab.hardware import query_cuda_version, query_gpus, sizing_summary
+from harnesslab.observe.reconstruct import reconstruct
+from harnesslab.observe.schema import TraceError, load_trace
 from harnesslab.sandbox.base import SandboxError, SandboxLimits
 from harnesslab.sandbox.docker import DEFAULT_IMAGE, DockerSandbox, docker_daemon_available
 from harnesslab.sandbox.local import LocalSandbox
@@ -93,6 +95,26 @@ def _cmd_tasks(args: argparse.Namespace) -> int:
         print(f"{task.id:<14} {task.category:<10} d{task.difficulty} {task.split:<8} {task.title}")
     counts = {name: sum(t.split == name for t in tasks) for name in SPLITS}
     print(f"{len(tasks)} tasks (" + ", ".join(f"{n} {k}" for k, n in counts.items()) + ")")
+    return 0
+
+
+def _cmd_trace(args: argparse.Namespace) -> int:
+    """Check a trace file against the schema and summarize the run it records."""
+    try:
+        run = reconstruct(load_trace(Path(args.path)))
+    except (OSError, TraceError) as exc:
+        print(f"invalid trace: {exc}", file=sys.stderr)
+        return 1
+    print(f"run {run.run_id}  tenant {run.tenant_id}  stop={run.stop_reason}")
+    if run.attrs:
+        print("attributes: " + ", ".join(f"{k}={v}" for k, v in run.attrs.items()))
+    print(
+        f"{run.steps} model call(s), {run.input_tokens}+{run.output_tokens} tokens, "
+        f"{len(run.sandbox_execs)} sandbox command(s), {len(run.messages)} messages, "
+        f"{run.duration_s:.2f}s"
+    )
+    if run.error:
+        print(f"error: {run.error}")
     return 0
 
 
@@ -359,6 +381,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_validate = sub.add_parser("validate", help="check that benchmark tasks are well formed")
     p_validate.add_argument("--task", help="validate only this task id")
     p_validate.set_defaults(func=_cmd_validate)
+
+    p_trace = sub.add_parser("trace", help="check a trace file and summarize its run")
+    p_trace.add_argument("path", help="a JSONL trace written with --trace or --trace-dir")
+    p_trace.set_defaults(func=_cmd_trace)
 
     p_run = sub.add_parser("run", help="run one task and verify it with the hidden tests")
     p_run.add_argument("--task", required=True, help="task id, e.g. bugfix-001")
