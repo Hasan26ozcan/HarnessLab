@@ -26,6 +26,7 @@ from harnesslab.core.models import ModelAdapter, ScriptedModel
 from harnesslab.core.openai_compat import OpenAICompatModel
 from harnesslab.core.tenancy import DEFAULT_TENANT, validate_tenant_id
 from harnesslab.hardware import query_cuda_version, query_gpus, sizing_summary
+from harnesslab.observe.metrics import mean_ttft_s, run_decode_tokens_per_s
 from harnesslab.observe.reconstruct import reconstruct
 from harnesslab.observe.schema import TraceError, load_trace
 from harnesslab.sandbox.base import SandboxError, SandboxLimits
@@ -113,6 +114,13 @@ def _cmd_trace(args: argparse.Namespace) -> int:
         f"{len(run.sandbox_execs)} sandbox command(s), {len(run.messages)} messages, "
         f"{run.duration_s:.2f}s"
     )
+    ttft = mean_ttft_s(run.model_calls)
+    if ttft is None:
+        print("latency: not measured (the run was not streamed; use --stream)")
+    else:
+        rate = run_decode_tokens_per_s(run.model_calls)
+        decode = f", decode {rate:.1f} tokens/s" if rate is not None else ""
+        print(f"latency: mean time to first token {ttft:.3f}s{decode}")
     if run.error:
         print(f"error: {run.error}")
     return 0
@@ -155,7 +163,11 @@ def _build_model(args: argparse.Namespace, reference: Path) -> tuple[ModelAdapte
         )
     api_key = os.environ.get(args.api_key_env) if args.api_key_env else None
     model = OpenAICompatModel(
-        args.base_url, args.model_name, api_key=api_key, timeout_s=args.model_timeout
+        args.base_url,
+        args.model_name,
+        api_key=api_key,
+        timeout_s=args.model_timeout,
+        stream=args.stream,
     )
     return model, f"{args.model_name} @ {args.base_url}"
 
@@ -165,6 +177,8 @@ def _check_model_options(args: argparse.Namespace) -> str | None:
     if args.workspace_quota_mb < 1:
         return "--workspace-quota-mb must be at least 1"
     if args.model == "scripted":
+        if args.stream:
+            return "--stream needs --model openai (the scripted model has no server to stream from)"
         return None
     if not args.model_name:
         return "--model-name is required with --model openai"
@@ -304,6 +318,8 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         f"mean steps: {summary['mean_steps']:.1f}, tokens: {summary['input_tokens']} in / "
         f"{summary['output_tokens']} out, tool errors: {summary['tool_errors']}"
     )
+    if summary["mean_ttft_s"] is not None:
+        print(f"mean time to first token: {summary['mean_ttft_s']:.3f}s")
     if summary["mutants_total"]:
         print(f"mutants killed: {summary['mutants_killed']}/{summary['mutants_total']}")
     if summary["model_error_runs"]:
@@ -340,6 +356,12 @@ def _add_model_options(parser: argparse.ArgumentParser) -> None:
         help="environment variable holding the API key (unset is fine for local servers)",
     )
     parser.add_argument("--model-timeout", type=float, default=300, help="seconds per model call")
+    parser.add_argument(
+        "--stream",
+        action="store_true",
+        help="stream replies to measure time to first token (server must support "
+        "stream_options.include_usage, or token counts read 0)",
+    )
     parser.add_argument(
         "--sandbox",
         choices=["host", "docker"],

@@ -87,7 +87,7 @@ A real model (`--model openai`) is refused unless commands run in an isolated sa
 
 ## Model adapter
 
-`OpenAICompatModel(base_url, model, api_key=None, timeout_s, temperature=0.0, max_tokens=None)` implements `ModelAdapter` against `POST {base_url}/chat/completions`. Standard library only.
+`OpenAICompatModel(base_url, model, api_key=None, timeout_s, temperature=0.0, max_tokens=None, stream=False)` implements `ModelAdapter` against `POST {base_url}/chat/completions`. Standard library only.
 
 | Harness | Wire format |
 |---|---|
@@ -101,6 +101,9 @@ Behavior worth knowing:
 - Tool arguments that are not a JSON object are kept as `{"_raw_arguments": <text>}`. The tool then reports "missing or invalid argument", the model can retry, and the trace shows exactly what was received.
 - HTTP errors, connection failures, timeouts and malformed bodies raise `ModelError`; the loop stops with `stop_reason="error"`.
 - Requests to `localhost`, `127.0.0.1` and `::1` ignore HTTP proxy settings, because local vLLM servers must be reached directly.
+- With `stream=True` (CLI: `--stream`) the reply is read as server-sent events and assembled: text deltas are concatenated and tool-call fragments are joined per `index`, in index order. `ModelResponse.ttft_s` is the time from sending the request to the first delta that carries text or a tool call. A role-only first chunk does not count. Plain mode leaves `ttft_s` as `None`.
+- Streaming asks for `stream_options.include_usage`. A server that ignores it sends no usage, so token counts read 0 for those calls; the trace then shows 0 tokens next to a real TTFT, which is the sign to check the server.
+- A stream that is empty, has an invalid chunk, carries an `error` object, or ends before a `finish_reason` or `[DONE]` raises `ModelError`, like any other broken reply. A stalled stream hits the timeout. A reply cut short in plain mode is also a `ModelError`.
 - A missing API key is allowed (local servers). Keys are read from an environment variable and are never written to traces.
 
 ## Tenancy
@@ -119,7 +122,7 @@ Behavior worth knowing:
 | Process helper and file tools | Output cap, stdin, timeout, process-group kill; FIFO, huge file, bad paths; symlink stripping and special files in `verify` | |
 | Disk quota | Measuring (nested, sparse, symlinks, unreadable entries), kill on growth, cleanup allowed when already over, late detection, per-file limit flag, CLI flag | Real container: a fast writer is stopped and no container is left behind; a single oversized file is refused |
 | Hardware reporting | `nvidia-smi` parsing, VRAM sizing arithmetic, doctor output | |
-| Model adapter | Local mock server: wire conversion, usage, auth header, bad arguments, HTTP and parse errors, proxy bypass, and a full task solved through the adapter, loop, tools and verifier | |
+| Model adapter | Local mock server: wire conversion, usage, auth header, bad arguments, HTTP and parse errors, proxy bypass, and a full task solved through the adapter, loop, tools and verifier. Streaming: assembly, TTFT, broken streams, and a full task solved over a streamed connection | |
 | Tenancy | Id validation, path derivation, traversal, trace field | |
 
 The Docker column was written but could not be run in the environment where this spec was developed (no Docker daemon). CI runs it in a separate job; a green CI run is the first real evidence that the flags work.

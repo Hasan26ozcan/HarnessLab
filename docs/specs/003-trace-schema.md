@@ -32,7 +32,7 @@ The writer is thread safe (one lock covers `seq` and the file write), because GP
 | `gpu_sample` | `gpu` (index), `mem_used_mb`, `mem_total_mb`, `util_pct`, `power_w`, `temp_c` |
 | `run_end` | `stop_reason`, `steps`, `duration_s`, `error`, `gpu` (summary, null if none) |
 
-`ttft_s`, `gpu_sample` and the `gpu` summary are part of the schema now but are first **produced** on later days (streaming on Day 10, GPU telemetry on Day 11). Until then they are absent or null. `sandbox_exec` is produced by the `run_command` tool through the tool registry's event side channel (`ToolRegistry.record` / `take_events`), so the tool code does not need to know about traces.
+`ttft_s` is produced since Day 10: it is set when the reply was streamed (`--stream`) and `null` otherwise. `gpu_sample` and the `gpu` summary are part of the schema now but are first **produced** on Day 11 (GPU telemetry); until then they are absent or null. `sandbox_exec` is produced by the `run_command` tool through the tool registry's event side channel (`ToolRegistry.record` / `take_events`), so the tool code does not need to know about traces.
 
 ## Validation
 
@@ -45,6 +45,15 @@ The writer is thread safe (one lock covers `seq` and the file write), because GP
 `reconstruct(events)` rebuilds the message list (system, user, each assistant message with its tool calls, each tool result), the stop reason, the error, token totals and sandbox commands from the events alone. The test-suite runs every benchmark task through the real loop and requires the rebuilt messages to equal the live ones, plus runs that end in a model error, with tool errors, and with several steps. **Result: 16 of 16 tasks rebuild identically**, so the schema is sufficient for what the loop does today and the gate passes.
 
 What the gate does not cover: things the loop does not yet record (for example which files a tool changed, only that a write call happened), and the real model's raw HTTP replies. If a later analysis needs them, the schema version is bumped.
+
+## Latency metrics
+
+Two numbers are derived from `model_call` events (`observe/metrics.py`), and both are `None` when they cannot be computed instead of a misleading 0:
+
+- **Time to first token** (`ttft_s`): what a user waits before anything appears. It is dominated by prompt processing, but it also includes network time and queueing.
+- **Decode rate**: generated tokens divided by the time spent after the first token. A run's rate divides total tokens by total decode time over its streamed calls, so a one-token call does not weigh as much as a long one. It needs the server to report token usage.
+
+`harnesslab trace` prints both, and `harnesslab bench` records the mean TTFT per run (`ttft_s`) and prints the mean over runs.
 
 ## Not in this spec
 

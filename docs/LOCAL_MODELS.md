@@ -69,6 +69,8 @@ harnesslab bench --repeats 3 \
   --sandbox docker --out runs/first-bench.jsonl --trace-dir runs/traces
 ```
 
+Add `--stream` to either command to measure time to first token. It makes the harness read the reply as a stream, so the trace records how long each call waited before the first token, and `harnesslab trace <file>` prints the mean TTFT and the decode rate in tokens per second. The server must support `stream_options.include_usage` (current vLLM and llama.cpp servers do); if it does not, the token counts read 0 and the decode rate is not shown. Streaming does not change what the model is asked, only how the reply is read.
+
 The summary separates runs that ended in a model-server error from real failures. If it warns about model errors, fix the server before reading anything into the pass rate.
 
 ## 5. What to look at first

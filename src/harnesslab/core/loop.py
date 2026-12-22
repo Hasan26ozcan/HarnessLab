@@ -66,6 +66,7 @@ def run_agent(
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
             duration_s=model_s,
+            ttft_s=response.ttft_s,
         )
         messages.append(Message("assistant", response.content, list(response.tool_calls)))
 

@@ -42,6 +42,7 @@ class ModelResponse:
     content: str
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
+    ttft_s: float | None = None  # seconds to the first streamed token; None if not streamed
 
 
 @dataclass

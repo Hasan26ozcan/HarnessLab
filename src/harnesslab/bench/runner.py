@@ -21,6 +21,7 @@ from harnesslab.core.models import ModelAdapter
 from harnesslab.core.tenancy import DEFAULT_TENANT, validate_tenant_id
 from harnesslab.core.tools import Workspace, default_tools
 from harnesslab.core.types import RunResult
+from harnesslab.observe.metrics import mean_ttft_s
 from harnesslab.observe.trace import TraceWriter
 from harnesslab.sandbox.local import LocalSandbox
 
@@ -51,6 +52,7 @@ class TaskResult:
     tests_run: int | None
     trace: str | None
     run_id: str = ""
+    ttft_s: float | None = None  # mean time to first token over the run's streamed model calls
     mutants_killed: int | None = None  # test-writing tasks only
     mutants_total: int | None = None
 
@@ -123,14 +125,25 @@ def run_task(
         tests_run=verdict.tests_run,
         trace=str(trace_path) if trace_path else None,
         run_id=run.run_id,
+        ttft_s=_mean_ttft(run),
         mutants_killed=verdict.mutants_killed,
         mutants_total=verdict.mutants_total,
     )
     return TaskOutcome(result, run, verdict)
 
 
+def _mean_ttft(run: RunResult) -> float | None:
+    value = mean_ttft_s(step.response for step in run.steps)
+    return None if value is None else round(value, 4)
+
+
 def result_to_dict(result: TaskResult) -> dict[str, Any]:
     return asdict(result)
+
+
+def _mean_of(values: list[float | None]) -> float | None:
+    present = [v for v in values if v is not None]
+    return round(sum(present) / len(present), 4) if present else None
 
 
 def summarize(results: Iterable[TaskResult]) -> dict[str, Any]:
@@ -172,6 +185,7 @@ def summarize(results: Iterable[TaskResult]) -> dict[str, Any]:
         "per_category": ratios(per_category),
         "per_difficulty": ratios(per_difficulty),
         "per_split": ratios(per_split),
+        "mean_ttft_s": _mean_of([r.ttft_s for r in rows]),
         "mutants_killed": sum(r.mutants_killed or 0 for r in rows),
         "mutants_total": sum(r.mutants_total or 0 for r in rows),
     }
